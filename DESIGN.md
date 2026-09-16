@@ -285,6 +285,45 @@ Per-world sets, roughly six types each plus the boss, loaded into the per-world 
 - **Bog Hounds** — what the moor made. Fast, low, ambush out of standing water. World 4.
 - **Mast Drones** — flying, ranged, the cyberpunk element. World 4.
 
+
+### What M4 fixed in place
+
+The first two types are built, and building them settled things the list above left open.
+
+**Enemies have no walk cycle.** One frame per facing, and a death animation shared between types.
+`BUDGET_ENEMY_BOBS` is 40,000 bytes and a full 8-direction 2-frame set is 30,720 *per type*, so two
+animated types is half as much again as the reserve. Raising the reserve is not available either —
+it drops the per-world headroom below the 150KB the budget assert insists on. Two types at eight
+facings plus four shared death frames is 38,400, and that is the shape every future enemy set has
+to take unless something else gives.
+
+**Three enemies on screen, not twenty.** Measured, running and firing, against the 296-line budget:
+
+| Enemies | Bobs | Raster line | |
+| ---: | ---: | ---: | --- |
+| 4 | 5 | 362 | over; hitches on every tile seam |
+| 3 | 3 | 298 | fits |
+
+The pool size is therefore the budget, not a ceiling with a draw cap under it — capping the draw
+would mean enemies shooting you while invisible, which is worse than one that has not spawned.
+Section 7's "roughly six types each" is still fine as an art brief; it is a claim about variety
+across a world, not about how many stand in one room.
+
+**Bullet rate is a performance parameter.** At the M2 values, speed 6 and one shot every 4 frames,
+the screen held thirteen bullets; a sideways stream puts every one in the same sprite row band, so
+eleven fell back to being bobs and the frame measured 632 lines. Speed 9 and one shot every 8
+frames holds four or five. Bullets also went from two sprite channels to four, which cost three
+palette entries rather than six because the art uses only colours 2 and 3 of each triple — see the
+sprite section above.
+
+**Stamina is hits.** DESIGN.md section 5 says Stamina is "both the health bar and how much a single
+hit takes off it", which resolves as: the bar is Stamina units and a hit takes one. The Navvy's 9
+means nine hits and the Weaver's 3 means three, which is the fragility the class table promises.
+Enemies use the same unit: a Scrapper dies in 2, a Cogsman in 4.
+
+**One thing that works but is not right yet.** Enemies close to about five tiles, stop, and shoot
+from there without repositioning. It reads as static, and a player who stands still and fires one
+way mostly misses. It is the first thing to look at when M6's "is it fun?" gate asks the question.
 ## 8. Art direction
 
 32 colours, and the discipline is spending most of them on mud.

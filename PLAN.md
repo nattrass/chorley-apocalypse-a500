@@ -112,6 +112,12 @@ on them needs health, which is M4. See DESIGN.md's collision section.
 **Done when:** **the first real gameplay loop exists.** You can walk into a room, get shot at,
 shoot back, and clear it.
 
+**Done.** Scrappers and Cogsmen stream in from a map-derived spawn table, close, shoot and die;
+bullets carry an owner bit so one pool serves both sides; health is in hits and hazards now cost
+some. Two numbers came out of measurement rather than choice: three enemies is what a scrolling
+frame affords (four measured 362 lines against a 296 budget), and the bullet rate had to come down
+because a sideways stream of thirteen bullets measured 632. DESIGN.md section 7 has the detail.
+
 ### M5 — Level structure and HUD
 - Nodes, switches, gates, level exit.
 - Brass and Chorley cake pickups.
@@ -229,44 +235,54 @@ A1200 is not a scope lever, it is a different project.
 
 ## Current position
 
-**M3 is done.** The attribute layer, player-vs-map and bullet-vs-map collision all work, verified
-on the A500 config:
+**M4 is done: the gameplay loop exists.** You walk into a room, Scrappers and Cogsmen notice you
+and close, they shoot, you shoot back, and they die. Verified on the A500 config — a Scrapper took
+two hits and went down, and the player's health bar comes off under enemy fire.
 
-- **Walls stop you.** Driving into the map boundary and into the mill's north wall both halt the
-  player, and a diagonal into a wall slides along it rather than sticking, because the two axes are
-  tested and reverted separately.
-- **Walls stop bullets.** Firing into the boundary wall holds at `BOBS:01` — every shot dies on
-  contact. The same input across open ground reaches `BOBS:13`.
-- **Water reads as hazard.** Walking into the Leeds & Liverpool canal reads `GROUND:-WH-`, and the
-  player walks through it: water is a hazard, not a wall, and you can shoot across it. `---T` on
-  the market square node confirms the fourth bit.
+What landed:
 
-Two things M3 turned up that were not on the list:
+- **Enemy pool and streaming.** Spawns are generated from the map on a coarse grid, wake when they
+  come near the screen and are returned to the pool once well clear of it. Spawns that find no free
+  slot stay asleep and are retried, so the pool size is a hard cap on frame cost.
+- **State machine:** idle → chase → shoot → die, plus a wind-down state only the Cogsman uses.
+  "Winds down and restarts" is that type's whole character and costs one timer.
+- **Damage both ways, off one bullet pool.** Bullets carry an owner bit, so a Scrapper's shot
+  passes through the Cogsman beside it and the player's shots ignore the player. Health is in hits,
+  the Mill-Hand's Stamina of 7 from DESIGN.md section 5.
+- **Hazards now bite.** M3 made water and hazard visible; standing in them now costs a unit on a
+  timer, which closes that loop.
+- Death is a four-frame animation shared between both types, and the player respawns after a pause.
+  Lives and continues are M7.
 
-- The player spawned **inside a market stall**, which only became a problem once stalls were solid.
-  Spawn moved to the aisle at tile (11,11) — and, more importantly, being inside solid ground no
-  longer traps you, because every direction out of a solid tile is itself solid. Without that rule
-  a single bad tile is an unrecoverable lock.
-- The canal **bridge parapets were ground paint**, tile 14, which you walk straight over into the
-  water. They are now tile 15, solid as well as hazardous.
+**Two numbers were forced by measurement, not chosen.**
 
-Both are written up in DESIGN.md's collision section along with why the collision box has to be
-narrower than a tile.
+- **`MAX_ENEMIES` is 3.** At four, a running fight measured 362 raster lines against a 296 budget
+  and hitched on every tile seam; at three it measures 298 and fits. The pool size *is* the budget
+  — capping the draw instead would mean enemies shooting you while invisible.
+- **Bullet speed 9, fire interval 8, life 40.** At the old speed 6 / interval 4 the screen held
+  thirteen bullets, a sideways stream put them all in one sprite row band, and the frame hit 632
+  lines. The new values hold four or five on screen. Bullets also moved from two sprite channels
+  to four, which cost three palette entries (26, 27, 30) rather than six, because the bullet art
+  uses only colours 2 and 3 of each triple — that handed back the pickup gold an earlier version
+  had taken.
 
-**Next action: M4 — enemies.** The enemy pool, spawn-from-map-data, the idle → chase → shoot → die
-state machine, damage in both directions and health. It is the milestone where the game first
-exists as a game, and the first one to spend the frame budget M2 measured.
+**It is still marginal.** A heavy fight while scrolling peaks around 334 lines against 296, so the
+worst frame in sixteen can still drop. That is the M2 budget asserting itself, and it is the thing
+to watch for the rest of the project.
+
+**Next action: M5 — level structure and HUD.** Nodes, switches, gates, the level exit, Brass and
+Chorley cake pickups, and a real HUD panel in the copper split. `ATTR_TRIGGER` already exists and
+already reads on the HUD, so the node work has something to build on.
 
 Carry into it:
 
-1. **Four or five 32x32 bobs is the budget**, not twenty. Enemy counts have to be designed against
-   that number, and it is the constraint on every world design after it.
-2. **Health lands here, and hazards start mattering.** M3 makes `ATTR_WATER` and `ATTR_HAZARD`
-   observable but not consequential; what standing in the canal or on a steam vent actually does
-   is an M4 decision.
-3. **Bullet rate and lifetime are performance parameters.** A 24-bullet pool emptied sideways still
-   overruns the frame; `FIRE_INTERVAL` and `BULLET_LIFE` are the knobs, and enemy fire will add to
-   the same pool pressure.
+1. **Three enemies on screen is the ceiling.** World designs and M6's four maps have to be built
+   against that, not against the twenty the plan originally assumed.
+2. **Enemies stop at range and never reposition.** They close to about five tiles, stand, and
+   shoot. It works, but it makes fights static and it is the first thing to look at when the M6
+   "is it fun?" gate asks the question.
+3. **Pickups will want the sprite channels bullets are using.** There are eight, four are spent,
+   and every pair costs palette.
 
 Left on the table from M2, unchanged: deferring the seam's second blit (~28 lines, against breaking
 a verified invariant), and putting the player on sprites (four channels, worth doing when the class

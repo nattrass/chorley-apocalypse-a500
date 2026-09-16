@@ -118,6 +118,27 @@ void bobRestore(const RenderCtx* ctx, const BobRect* rec) {
 	}
 }
 
+// --- the frame's draw list ------------------------------------------------------------------
+
+static BobRect drawn[MAX_DRAWN];
+static int     drawnCount;
+
+bool bobDrawTracked(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int h, int wx, int wy) {
+	if (drawnCount >= MAX_DRAWN) return false;
+	if (!bobDraw(ctx, frame, srcWords, h, wx, wy, &drawn[drawnCount])) return false;
+	drawnCount++;
+	return true;
+}
+
+void bobRestoreAll(const RenderCtx* ctx) {
+	// One register setup for the whole run of tile blits -- see tileBlitBegin().
+	tileBlitBegin();
+	for (int i = 0; i < drawnCount; i++) bobRestore(ctx, &drawn[i]);
+	drawnCount = 0;
+}
+
+int bobDrawnCount(void) { return drawnCount; }
+
 // --- procedural bob art -------------------------------------------------------------------
 
 // Colour 0 is transparent: it clears the mask bit rather than writing black.
@@ -140,7 +161,7 @@ static void setBobPixel(UBYTE* frame, int words, int x, int y, int color) {
 	}
 }
 
-static void fillDisc(UBYTE* frame, int words, int size, int cx, int cy, int r, int color) {
+void fillDisc(UBYTE* frame, int words, int size, int cx, int cy, int r, int color) {
 	const int r2 = r * r;
 	for (int y = cy - r; y <= cy + r; y++) {
 		if (y < 0 || y >= size) continue;
@@ -153,7 +174,7 @@ static void fillDisc(UBYTE* frame, int words, int size, int cx, int cy, int r, i
 }
 
 // A thick line drawn as a run of discs. Startup only, so the cost does not matter.
-static void fillStroke(UBYTE* frame, int words, int size, int x0, int y0, int x1, int y1, int r, int color) {
+void fillStroke(UBYTE* frame, int words, int size, int x0, int y0, int x1, int y1, int r, int color) {
 	const int dx = x1 - x0, dy = y1 - y0;
 	int steps = (dx < 0 ? -dx : dx);
 	const int ady = (dy < 0 ? -dy : dy);

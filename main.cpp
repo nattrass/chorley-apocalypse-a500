@@ -13,6 +13,7 @@
 #include "bob.h"
 #include "sprites.h"
 #include "player.h"
+#include "enemy.h"
 
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -84,6 +85,9 @@ int main() {
 	USHORT* copperLists[2] = { NULL, NULL };
 	UBYTE* mapData = NULL;
 	UBYTE* mapAttrs = NULL;
+	UBYTE* enemySheet = NULL;
+	UBYTE* enemySpawns = NULL;
+	int    enemySpawnCount = 0;
 
 	warpmode(1);
 
@@ -95,6 +99,7 @@ int main() {
 	bulletSheet     = (UBYTE*)AllocMem(BULLET_SHEET_BYTES, MEMF_CHIP | MEMF_CLEAR);
 	spriteSheet     = (UWORD*)AllocMem(SPR_SHEET_BYTES, MEMF_CHIP | MEMF_CLEAR);
 	spriteChains    = (UWORD*)AllocMem(SPR_BUFFER_BYTES, MEMF_CHIP | MEMF_CLEAR);
+	enemySheet      = (UBYTE*)AllocMem(ENEMY_SHEET_BYTES, MEMF_CHIP | MEMF_CLEAR);
 	copperLists[0]  = (USHORT*)AllocMem(1024, MEMF_CHIP | MEMF_CLEAR);
 	copperLists[1]  = (USHORT*)AllocMem(1024, MEMF_CHIP | MEMF_CLEAR);
 
@@ -102,10 +107,12 @@ int main() {
 	// so neither has to be chip RAM -- which matters, because together they are 32KB.
 	mapData  = (UBYTE*)AllocMem(MAP_BYTES, MEMF_PUBLIC | MEMF_CLEAR);
 	mapAttrs = (UBYTE*)AllocMem(MAP_BYTES, MEMF_PUBLIC | MEMF_CLEAR);
+	// Spawn points are map data and nothing but the CPU reads them, so they live out here too.
+	enemySpawns = (UBYTE*)AllocMem(MAX_SPAWNS * 3, MEMF_PUBLIC | MEMF_CLEAR);
 
 	if (!playfieldBuffer || !tileSheet || !hudBuffer || !playerSheet || !bulletSheet ||
 	    !spriteSheet || !spriteChains || !copperLists[0] || !copperLists[1] ||
-	    !mapData || !mapAttrs) {
+	    !mapData || !mapAttrs || !enemySheet || !enemySpawns) {
 		KPrintF("Memory allocation failed!\n");
 		warpmode(0);
 		Exit(0);
@@ -115,11 +122,14 @@ int main() {
 	generateTileSheet(tileSheet);
 	generateMap(mapData);
 	generateMapAttrs(mapData, mapAttrs);
+	enemySpawnCount = generateEnemySpawns(mapData, mapAttrs, enemySpawns);
 	generatePlayerBobs(playerSheet);
 	generateBulletBobs(bulletSheet);
 	generateBulletSprites(spriteSheet);
+	generateEnemyBobs(enemySheet);
 	initHUD(hudBuffer);
 	entitiesInit(startX, startY);
+	enemiesInit(enemySpawns, enemySpawnCount);
 
 #ifdef MUSIC
 	if (p61Init(module) != 0) {
@@ -199,7 +209,7 @@ int main() {
 
 		// 6a. Put the background back under last frame's bobs, before anything moves. The
 		// records carry their own buffer slots, so this is independent of where the camera is.
-		entitiesRestore(&ctx);
+		bobRestoreAll(&ctx);
 
 		// 6b. Input
 		pollKeyboard();
@@ -218,6 +228,7 @@ int main() {
 
 		// 6c. Move the world
 		entitiesUpdate(&in, mapAttrs, frameCounter);
+		enemiesUpdate(mapAttrs, camX, camY, playerX(), playerY(), playerAlive(), frameCounter);
 		cameraFollow(&camX, &camY);
 		ctx.camX = camX;
 		ctx.camY = camY;
@@ -238,7 +249,8 @@ int main() {
 		                             sprChains, bulletPlaced, camX, camY);
 
 		// 6e. Draw the bobs and remember what to restore next frame
-		liveBobs = entitiesDraw(&ctx, playerSheet, bulletSheet, bulletPlaced, frameCounter);
+		liveBobs  = enemiesDraw(&ctx, enemySheet);
+		liveBobs += entitiesDraw(&ctx, playerSheet, bulletSheet, bulletPlaced, frameCounter);
 
 		// 6f. Hand the new camera position to the copper
 		copperIdx ^= 1;
@@ -260,7 +272,8 @@ int main() {
 		if (rasterLine > peakLine) peakLine = rasterLine;
 		if (liveBobs > peakBobs)  peakBobs = liveBobs;
 		if ((++hudTick & 15) == 0) {
-			hudSetCounters(hudBuffer, peakBobs, peakLine, playerGroundAttrs(mapAttrs));
+			hudSetCounters(hudBuffer, peakBobs, peakLine, playerGroundAttrs(mapAttrs),
+			               playerHealth(), enemiesLiveCount());
 			peakLine = 0;
 			peakBobs = 0;
 		}
@@ -282,6 +295,8 @@ int main() {
 	FreeMem(copperLists[1], 1024);
 	FreeMem(mapData, MAP_BYTES);
 	FreeMem(mapAttrs, MAP_BYTES);
+	FreeMem(enemySheet, ENEMY_SHEET_BYTES);
+	FreeMem(enemySpawns, MAX_SPAWNS * 3);
 
 	FreeSystem();
 

@@ -17,11 +17,12 @@
 //
 //   - 8 channels, each 16 pixels wide and any height, 3 colours plus transparent.
 //   - The colours come from fixed triples in the upper half of the palette, and with 5
-//     bitplanes the playfield owns those same registers, so every channel pair used costs the
-//     tile art three colours. Bullets take channels 6 and 7, which share the single triple
-//     29-31 -- the cheapest pair available, because only the hazard stripes were using it.
-//     Going to four channels means also spending 25-27, which the Winter Hill signal tiles
-//     want; do that only if enemy fire turns out to need the capacity.
+//     bitplanes the playfield owns those same registers. Bullets run on channels 4 to 7, which
+//     is two triples, 25-27 and 29-31 -- but the art uses only colours 2 and 3 of each, so the
+//     first entry of both triples (25 and 29) stays the tile art's. Four channels therefore
+//     costs three palette entries, not six: 26, 27 and 30. Making the bullet two-coloured to
+//     buy two more channels was much the better trade, and it handed back the pickup gold that
+//     an earlier three-colour version had taken.
 //   - One channel can carry many bullets down the screen by chaining their control words,
 //     but only one at a time: two bullets whose rows overlap need two channels.
 //
@@ -30,8 +31,8 @@
 // bullets, spritesBuild reports which ones it could not place and the caller draws those as
 // bobs -- so the worst case is exactly the old cost and the common case is far cheaper.
 
-#define SPR_FIRST_CHANNEL 6
-#define SPR_CHANNELS      2
+#define SPR_FIRST_CHANNEL 4
+#define SPR_CHANNELS      4
 #define SPR_TOTAL         8
 
 // Two control words, then one data word per plane per line, then two words to end the chain.

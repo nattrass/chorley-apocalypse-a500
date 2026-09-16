@@ -105,8 +105,10 @@ int spritesBuild(UWORD* buf, const UWORD* sheet, const SpriteEnt* ents, int n,
 
 // --- procedural sprite art ------------------------------------------------------------------
 
-// Colour 0 is transparent; 1..3 are the channel's colour triple -- registers 29, 30 and 31,
-// shared by sprite channels 6 and 7. See the palette in tiles.cpp.
+// Colour 0 is transparent; 1..3 are the channel's colour triple. Only 2 and 3 are used, so the
+// first entry of each triple (registers 25 and 29) stays available to the tile art -- see the
+// palette in tiles.cpp. Channels 4/5 read 26 and 27, channels 6/7 read 30 and 31, and both pairs
+// are set to the same cyan and white so a bullet looks identical whichever channel carries it.
 static void setSpritePixel(UWORD* img, int x, int y, int color) {
 	if (x < 0 || x >= BULLET_W || y < 0 || y >= BULLET_H) return;
 	const UWORD bit = (UWORD)(0x8000 >> x);
@@ -133,8 +135,8 @@ static void sprStroke(UWORD* img, int x0, int y0, int x1, int y1, int r, int col
 		sprDisc(img, x0 + dx * s / steps, y0 + dy * s / steps, r, color);
 }
 
-// The same shot as the bob version: brass tail streaking back, cyan core, white head -- but
-// three colours instead of five, because that is all a sprite carries.
+// A cyan core with a white head. The bob version has a brass tail as well; a sprite gives up
+// that third colour to buy two more channels, which at 16 pixels across is barely a loss.
 void generateBulletSprites(UWORD* sheet) {
 	for (int i = 0; i < SPR_SHEET_WORDS; i++) sheet[i] = 0;
 
@@ -143,8 +145,7 @@ void generateBulletSprites(UWORD* sheet) {
 		const int vx = dirX[d], vy = dirY[d];
 		const int cx = 8, cy = 8;
 
-		sprStroke(img, cx - vx * 6 / 16, cy - vy * 6 / 16, cx, cy, 1, 1);
-		sprStroke(img, cx - vx * 3 / 16, cy - vy * 3 / 16,
+		sprStroke(img, cx - vx * 6 / 16, cy - vy * 6 / 16,
 		               cx + vx * 3 / 16, cy + vy * 3 / 16, 1, 2);
 		sprDisc(img, cx + vx * 4 / 16, cy + vy * 4 / 16, 1, 3);
 	}

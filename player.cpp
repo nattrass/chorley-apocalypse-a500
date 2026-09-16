@@ -1,5 +1,6 @@
 #include "player.h"
 #include "display.h"
+#include "enemy.h"
 #include "map.h"
 
 // --- state ----------------------------------------------------------------------------------
@@ -10,6 +11,9 @@ struct Player {
 	UBYTE animFrame;
 	UBYTE animTimer;
 	UBYTE fireTimer;
+	UBYTE health;           // in hits, from the class Stamina stat
+	UBYTE hazardTimer;      // counts down between ticks of standing in something nasty
+	UBYTE deathTimer;       // non-zero while dead
 	bool  firePrev;
 };
 
@@ -17,18 +21,13 @@ struct Bullet {
 	int   x, y;             // 1/16 pixel
 	UBYTE dir;
 	UBYTE life;
+	UBYTE owner;            // BULLET_PLAYER or BULLET_ENEMY
 	bool  active;
 };
 
 static Player  player;
 static Bullet  bullets[MAX_BULLETS];
 static bool    stressOn;
-
-// Everything drawn last frame, waiting to be restored. Bounded by what can be drawn in one
-// frame: the player, the whole bullet pool, and the stress grid.
-#define MAX_DRAWN (1 + MAX_BULLETS + STRESS_BOBS)
-static BobRect drawn[MAX_DRAWN];
-static int     drawnCount;
 
 static const int MAP_PIXEL_W = MAP_W * TILE_SIZE;
 static const int MAP_PIXEL_H = MAP_H * TILE_SIZE;
@@ -52,18 +51,22 @@ static int stickDirection(const PlayerInput* in) {
 	return -1;
 }
 
-static void spawnBullet() {
+// Both sides fire through here. wx, wy are the shooter's bob top-left in whole world pixels.
+bool spawnBulletFrom(int wx, int wy, int dir, UBYTE owner) {
 	for (int i = 0; i < MAX_BULLETS; i++) {
 		if (bullets[i].active) continue;
-		const int d = player.facing;
 		// Out of the barrel, not out of the middle of the bob.
-		bullets[i].x = player.x + ((BOB_W - BULLET_W) / 2) * FP_ONE + dirX[d] * 12 * FP_ONE / 16;
-		bullets[i].y = player.y + ((BOB_H - BULLET_H) / 2) * FP_ONE + dirY[d] * 12 * FP_ONE / 16;
-		bullets[i].dir    = (UBYTE)d;
+		bullets[i].x = (wx + (BOB_W - BULLET_W) / 2) * FP_ONE + dirX[dir] * 12 * FP_ONE / 16;
+		bullets[i].y = (wy + (BOB_H - BULLET_H) / 2) * FP_ONE + dirY[dir] * 12 * FP_ONE / 16;
+		bullets[i].dir    = (UBYTE)dir;
 		bullets[i].life   = BULLET_LIFE;
+		bullets[i].owner  = owner;
 		bullets[i].active = true;
-		return;
+		return true;
 	}
+	// Pool full. The shot is simply lost, which is the right failure: the alternative is stealing
+	// someone else's bullet mid-flight.
+	return false;
 }
 
 // --- interface ------------------------------------------------------------------------------
@@ -76,19 +79,15 @@ void entitiesInit(int startWorldX, int startWorldY) {
 	player.animTimer = 0;
 	player.fireTimer = 0;
 	player.firePrev  = false;
+	player.health    = PLAYER_STAMINA;
+	player.hazardTimer = HAZARD_INTERVAL;
+	player.deathTimer  = 0;
 
 	for (int i = 0; i < MAX_BULLETS; i++) bullets[i].active = false;
 
-	stressOn   = false;
-	drawnCount = 0;
+	stressOn = false;
 }
 
-void entitiesRestore(const RenderCtx* ctx) {
-	// One register setup for the whole run of tile blits -- see tileBlitBegin().
-	tileBlitBegin();
-	for (int i = 0; i < drawnCount; i++) bobRestore(ctx, &drawn[i]);
-	drawnCount = 0;
-}
 
 // Does the player's box overlap solid ground at this world position?
 static bool playerSolidAt(const UBYTE* attrs, int fpX, int fpY) {
@@ -107,10 +106,33 @@ static bool playerMayMove(const UBYTE* attrs, int fpX, int fpY, bool stuck) {
 	return stuck || !playerSolidAt(attrs, fpX, fpY);
 }
 
+// One unit off the bar, unless the player is already down. Returns true if this was the blow
+// that did it.
+static bool hurtPlayer(int damage) {
+	if (player.deathTimer) return false;
+	if (player.health > damage) {
+		player.health = (UBYTE)(player.health - damage);
+		return false;
+	}
+	player.health    = 0;
+	player.deathTimer = PLAYER_DEATH_FRAMES;
+	return true;
+}
+
 void entitiesUpdate(const PlayerInput* in, const UBYTE* attrs, short frame) {
 	(void)frame;
 
-	const int moveDir = stickDirection(in);
+	// Dead: the bullets already in the air still fly, but nothing else happens until the player
+	// is put back on their feet. Lives and continues are M7; for now death costs the walk back.
+	if (player.deathTimer) {
+		if (--player.deathTimer == 0) {
+			player.health      = PLAYER_STAMINA;
+			player.hazardTimer = HAZARD_INTERVAL;
+		}
+	}
+	const bool alive = (player.deathTimer == 0);
+
+	const int moveDir = alive ? stickDirection(in) : -1;
 
 	// Fire direction is latched on the press and held there for as long as the button is: that
 	// is the Chaos Engine feel, walk one way while shooting another. With the button up the gun
@@ -152,8 +174,25 @@ void entitiesUpdate(const PlayerInput* in, const UBYTE* attrs, short frame) {
 	if (player.x < 0) player.x = 0; else if (player.x > maxX) player.x = maxX;
 	if (player.y < 0) player.y = 0; else if (player.y > maxY) player.y = maxY;
 
-	if (in->fire && player.fireTimer == 0) {
-		spawnBullet();
+	// Standing in the canal or on a steam vent costs a unit on a timer. M3 made hazards visible;
+	// this is where they start mattering. Water and hazard tick at the same rate -- what separates
+	// them is that water is also where the Bog Hounds come from, which is a World 4 problem.
+	if (alive) {
+		const UBYTE ground = attrAtBox(attrs, (player.x >> FP_SHIFT) + PLAYER_BOX_X,
+		                                      (player.y >> FP_SHIFT) + PLAYER_BOX_Y,
+		                                      PLAYER_BOX_W, PLAYER_BOX_H);
+		if (ground & (ATTR_WATER | ATTR_HAZARD)) {
+			if (--player.hazardTimer == 0) {
+				player.hazardTimer = HAZARD_INTERVAL;
+				hurtPlayer(1);
+			}
+		} else {
+			player.hazardTimer = HAZARD_INTERVAL;
+		}
+	}
+
+	if (alive && in->fire && player.fireTimer == 0) {
+		spawnBulletFrom(player.x >> FP_SHIFT, player.y >> FP_SHIFT, player.facing, BULLET_PLAYER);
 		player.fireTimer = FIRE_INTERVAL;
 	}
 	if (player.fireTimer) player.fireTimer--;
@@ -172,8 +211,25 @@ void entitiesUpdate(const PlayerInput* in, const UBYTE* attrs, short frame) {
 		                            BULLET_BOX_W, BULLET_BOX_H);
 
 		if (--bullets[i].life == 0 || (hit & ATTR_SOLID) ||
-		    px < -BULLET_W || px > MAP_PIXEL_W || py < -BULLET_H || py > MAP_PIXEL_H)
+		    px < -BULLET_W || px > MAP_PIXEL_W || py < -BULLET_H || py > MAP_PIXEL_H) {
 			bullets[i].active = false;
+			continue;
+		}
+
+		// Damage, in whichever direction this bullet is going. The owner bit is the whole of the
+		// friend-or-foe test: a Scrapper's shot passes through the Cogsman standing next to it.
+		const int bx = px + BULLET_BOX_X, by = py + BULLET_BOX_Y;
+		if (bullets[i].owner == BULLET_PLAYER) {
+			if (enemiesHit(bx, by, BULLET_BOX_W, BULLET_BOX_H, 1)) bullets[i].active = false;
+		} else if (alive) {
+			const int hx = (player.x >> FP_SHIFT) + PLAYER_BOX_X;
+			const int hy = (player.y >> FP_SHIFT) + PLAYER_BOX_Y;
+			if (bx + BULLET_BOX_W > hx && bx < hx + PLAYER_BOX_W &&
+			    by + BULLET_BOX_H > hy && by < hy + PLAYER_BOX_H) {
+				bullets[i].active = false;
+				hurtPlayer(1);
+			}
+		}
 	}
 }
 
@@ -226,10 +282,7 @@ int entitiesDraw(const RenderCtx* ctx, const UBYTE* playerSheet, const UBYTE* bu
 			if (!onScreen(ctx, wx, wy, BOB_W, BOB_H)) continue;
 
 			const UBYTE* f = playerSheet + ((i & 7) * BOB_ANIM_FRAMES + (t >> 5)) * BOB_FRAME_BYTES;
-			if (bobDraw(ctx, f, BOB_WORDS, BOB_H, wx, wy, &drawn[drawnCount])) {
-				drawnCount++;
-				count++;
-			}
+			if (bobDrawTracked(ctx, f, BOB_WORDS, BOB_H, wx, wy)) count++;
 		}
 	}
 
@@ -245,20 +298,15 @@ int entitiesDraw(const RenderCtx* ctx, const UBYTE* playerSheet, const UBYTE* bu
 		if (!onScreen(ctx, wx, wy, BULLET_W, BULLET_H)) continue;
 
 		const UBYTE* f = bulletSheet + bullets[i].dir * BULLET_FRAME_BYTES;
-		if (bobDraw(ctx, f, BULLET_WORDS, BULLET_H, wx, wy, &drawn[drawnCount])) {
-			drawnCount++;
-			count++;
-		}
+		if (bobDrawTracked(ctx, f, BULLET_WORDS, BULLET_H, wx, wy)) count++;
 	}
 
-	{
+	// The player last, so nothing is ever drawn over them.
+	if (player.deathTimer == 0 || (player.deathTimer & 4)) {
 		const int wx = player.x >> FP_SHIFT;
 		const int wy = player.y >> FP_SHIFT;
 		const UBYTE* f = playerSheet + (player.facing * BOB_ANIM_FRAMES + player.animFrame) * BOB_FRAME_BYTES;
-		if (bobDraw(ctx, f, BOB_WORDS, BOB_H, wx, wy, &drawn[drawnCount])) {
-			drawnCount++;
-			count++;
-		}
+		if (bobDrawTracked(ctx, f, BOB_WORDS, BOB_H, wx, wy)) count++;
 	}
 
 	return count;
@@ -278,6 +326,9 @@ int entitiesBullets(SpriteEnt* out) {
 
 void entitiesToggleStress() { stressOn = !stressOn; }
 bool entitiesStressOn()     { return stressOn; }
+
+UBYTE playerHealth()  { return player.health; }
+bool  playerAlive()   { return player.deathTimer == 0; }
 
 UBYTE playerGroundAttrs(const UBYTE* attrs) {
 	return attrAtBox(attrs, (player.x >> FP_SHIFT) + PLAYER_BOX_X,

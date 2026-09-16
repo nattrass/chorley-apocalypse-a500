@@ -145,6 +145,62 @@ __attribute__((always_inline)) static inline int wrapMod(int v, int m) {
 
 #define MAX_BULLETS        24                   // the pool, and the M2 gate bob count
 
+// --- Enemies -------------------------------------------------------------------------------
+//
+// Enemies are 32x32 bobs like the player, but with **no walk cycle**: one frame per facing.
+// That is a budget decision, not an art one. BUDGET_ENEMY_BOBS is 40,000 bytes and a full
+// 8-direction 2-frame set is 30,720 per type, so two types with animation is 61,440 -- half as
+// much again as the reserve. Raising the reserve is not available either: it would take the
+// per-world headroom below the 150KB the assert at the bottom of this file insists on. So:
+// eight facings, one frame each, and a death animation shared between both types.
+//
+//   2 types x 8 facings x 1,920  = 30,720
+//   4 shared death frames x 1,920 =  7,680
+//                                   ------
+//                                   38,400   inside the 40,000 reserve
+
+// The pool size *is* the frame budget, not a generous ceiling with a draw cap under it. A bigger
+// pool would not buy bigger fights, it would buy dropped frames -- and capping the draw instead
+// would mean enemies that shoot you while invisible, which is worse than one that has not spawned
+// yet. Spawns that find no free slot stay asleep and are retried, so slots free up as the camera
+// leaves them behind.
+//
+// Three is measured, not guessed. Running east and firing, against a 296 line budget:
+//
+//   4 enemies   BOBS:05   line 362   over, and it hitches on every tile seam
+//   3 enemies   BOBS:03   line 298   fits
+//
+// M2's "four or five bobs" was the drawing cost alone; the enemy state machine, the collision
+// tests and the sprite build spend the rest of the difference. The player plus three is what a
+// scrolling frame with shooting in it actually affords.
+#define MAX_ENEMIES           3
+#define ENEMY_TYPES           2                  // 0 = Scrapper, 1 = Cogsman
+#define ENEMY_DEATH_FRAMES    4
+#define ENEMY_SHEET_FRAMES    (ENEMY_TYPES * BOB_DIRECTIONS + ENEMY_DEATH_FRAMES)
+#define ENEMY_SHEET_BYTES     (BOB_FRAME_BYTES * ENEMY_SHEET_FRAMES)
+
+// Where the death frames start, after both types' facing sets.
+#define ENEMY_DEATH_FRAME0    (ENEMY_TYPES * BOB_DIRECTIONS)
+
+// Spawn points are map data, generated beside the tile and attribute layers and living in slow
+// RAM with them. Three bytes each, so the whole table is smaller than a single bob frame.
+#define MAX_SPAWNS           64
+
+// Enemies wake when their spawn point comes within this much of the *screen*, and are returned
+// to the pool when they get this far beyond it. The gap between the two is hysteresis: without
+// it an enemy sitting exactly on the boundary would respawn every frame the camera jittered.
+#define SPAWN_WAKE_MARGIN    48
+#define SPAWN_SLEEP_MARGIN  160
+
+// The M2 gate wants ~24 bobs live. Holding fire gets close, but not reliably and not with them
+// all on screen, so T spawns a screen-filling grid of 32x32 bobs: STRESS_BOBS plus the player.
+// It lives here rather than in player.h because the shared draw list has to be sized for it.
+#define STRESS_BOBS          23
+
+// The widest health bar the HUD has to draw: the Navvy's Stamina of 9, from DESIGN.md section 5.
+// The bar is sized for the class ceiling so the panel layout does not move when classes change.
+#define PLAYER_STAMINA_MAX    9
+
 #define HUD_BYTES       (SCREEN_W / 8 * HUD_H * HUD_BITPLANES)       // 5,760
 
 // --- Chip RAM budget -----------------------------------------------------------------------
@@ -201,6 +257,12 @@ static_assert(PLAYFIELD_BYTES == 130560, "playfield size drifted from the DESIGN
 static_assert(CLASS_BOB_BYTES == 30720, "class bob size drifted from the DESIGN.md budget");
 
 // The whole point: if a subsystem grows past the target, fail here and not on an A500.
+// The enemy art has to fit the reserve it is counted against. If this fires, the answer is to
+// cut frames or facings -- raising BUDGET_ENEMY_BOBS pushes the per-world headroom below 150KB
+// and trips the assert below instead.
+static_assert(ENEMY_SHEET_BYTES <= BUDGET_ENEMY_BOBS,
+	"enemy bob sheet does not fit BUDGET_ENEMY_BOBS");
+
 static_assert(CHIP_BUDGET_TOTAL < CHIP_AVAILABLE, "chip RAM budget exceeded for a 512KB chip A500");
 static_assert(CHIP_AVAILABLE - CHIP_BUDGET_TOTAL > 150000,
 	"less than 150KB left for per-world tile sets and enemies");

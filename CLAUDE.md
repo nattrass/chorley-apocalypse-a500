@@ -16,11 +16,12 @@ update it when one changes.
 milestone, what "done" means for each, and the profiling gates. Its "Current position" section at
 the bottom says what to work on next; keep it accurate as milestones land.
 
-**Status: pre-alpha — the engine exists, the game does not.** M0-M3 are done: the system takeover
+**Status: pre-alpha — the gameplay loop exists, the game does not.** M0-M4 are done: the system takeover
 is modularised, a 50Hz four-way scrolling tilemap runs over a procedural 128x128 map, a player with
 eight-way movement, eight-way latched fire and a bullet pool draws and restores over it, and a
 tile attribute layer stops the player and their shots at walls. Bullets ride hardware sprites
-rather than the blitter. **The M2 gate was run and failed**: the frame budget is 296 raster lines
+rather than the blitter. Scrappers and Cogsmen stream in from the map, chase, shoot and die, and
+damage runs in both directions. **The M2 gate was run and failed**: the frame budget is 296 raster lines
 and 24 bobs cost 1,315, so the optimisation pass that followed got it to 961 and what a scrolling
 frame actually affords is four or five 32x32 bobs, not the twenty the design assumed. That number
 is the standing constraint on enemy counts — see DESIGN.md section 3.
@@ -106,9 +107,10 @@ through, so follow them rather than replacing them.
 | `display.cpp` / `.h` | `blitTile`, the playfield window, `buildCopperList`, the HUD |
 | `tiles.cpp` / `.h` | The 32-colour palette, the procedural tile sheet, `drawTextPlanar` |
 | `map.cpp` / `.h` | The procedural 128x128 Chorley map, the tile-to-attribute table, `getMapTile` / `getMapAttr` |
-| `bob.cpp` / `.h` | `bobDraw`/`bobRestore` and the procedural player and bullet bobs |
+| `bob.cpp` / `.h` | `bobDraw`/`bobRestore`, the shared per-frame draw list, and the procedural art primitives |
 | `sprites.cpp` / `.h` | Bullets on hardware sprite channels 6-7, with vertical multiplexing |
-| `player.cpp` / `.h` | Player state, eight-way move and fire, map collision, the bullet pool, the camera |
+| `player.cpp` / `.h` | Player state, eight-way move and fire, map collision, health, the shared bullet pool, the camera |
+| `enemy.cpp` / `.h` | The enemy pool, map-derived spawns, the idle/chase/shoot/die machine, enemy art |
 | `keyboard.cpp` / `.h` | Raw CIA-A keyboard polling |
 | `music.cpp` / `.h` | The P61 glue |
 

@@ -222,15 +222,17 @@ void initHUD(UBYTE* hudBuffer) {
 	// 3. Fixed text. Eight pixels per character and drawTextPlanar clips nothing, so an n
 	// character field has to start at or before 320 - 8n, and no row may start past y = 40.
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8,  8, "CHORLEY APOCALYPSE", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 168,  8, "M3: MAP", 5);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 168,  8, "M4: FOE", 5);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 232,  8, "GROUND:", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 20, "JOY/WASD MOVE FIRE=SPACE", 3);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 32, "T: STRESS  ESC/LMB: EXIT", 6);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 20, "HEALTH:", 7);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 32, "T:STRESS ESC:EXIT", 6);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 152, 20, "FOE:", 7);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 20, "BOBS:", 7);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 32, "LINE:", 7);
 }
 
-void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground) {
+void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground,
+                    int health, int enemies) {
 	char digits[6];
 
 	if (bobs > 99) bobs = 99;
@@ -242,6 +244,23 @@ void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground) {
 	clearHudBox(hudBuffer, 248, 32, 40, 8);
 	formatNumber(digits, rasterLine, 4);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 248, 32, digits, 7);
+
+	// Health as a bar of blocks rather than a number: at seven units you read a bar instantly
+	// and have to think about a digit. Drawn in the danger colour once it is down to two.
+	{
+		char bar[PLAYER_STAMINA_MAX + 1];
+		int  h = health;
+		if (h < 0) h = 0; else if (h > PLAYER_STAMINA_MAX) h = PLAYER_STAMINA_MAX;
+		for (int i = 0; i < PLAYER_STAMINA_MAX; i++) bar[i] = (i < h) ? '#' : '.';
+		bar[PLAYER_STAMINA_MAX] = 0;
+		clearHudBox(hudBuffer, 64, 20, PLAYER_STAMINA_MAX * 8, 8);
+		drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 64, 20, bar, (h <= 2) ? 5 : 3);
+	}
+
+	if (enemies > 9) enemies = 9;
+	clearHudBox(hudBuffer, 184, 20, 8, 8);
+	formatNumber(digits, enemies, 1);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 184, 20, digits, 7);
 
 	// Solid / Water / Hazard / Trigger, each letter lit only where its bit is set.
 	char g[5];

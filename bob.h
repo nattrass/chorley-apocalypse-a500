@@ -46,8 +46,32 @@ bool bobDraw(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int h, int 
 
 // Put the background back by re-blitting the map tiles the rect covered. Blits through
 // blitTile, so the caller must have run tileBlitBegin() since anything else last used the
-// blitter -- entitiesRestore() does it once for the whole run.
+// blitter -- bobRestoreAll() does it once for the whole run.
 void bobRestore(const RenderCtx* ctx, const BobRect* rec);
+
+// The frame's draw list.
+//
+// Every bob drawn in a frame records the tile rect it covered, and the next frame puts those
+// tiles back before anything moves. The list is shared rather than per-subsystem because the
+// restore has to happen in one run -- one tileBlitBegin() for the lot -- and because nothing
+// about a rect says which subsystem drew it. The player, the bullets that missed a sprite
+// channel, the enemies and the stress grid all register here.
+//
+//   bobDrawTracked()  draws and records, and is the only way anything should draw
+//   bobRestoreAll()   puts every recorded rect back and empties the list
+//
+// Sized for the worst frame: the player, the whole bullet pool, every enemy, and the stress grid.
+#define MAX_DRAWN (1 + MAX_BULLETS + MAX_ENEMIES + STRESS_BOBS)
+
+bool bobDrawTracked(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int h, int wx, int wy);
+void bobRestoreAll(const RenderCtx* ctx);
+int  bobDrawnCount(void);
+
+// Procedural drawing primitives, shared by every generator in the project. Startup only --
+// they are per-pixel CPU work and belong inside warpmode(), never in a frame.
+// Colour 0 is transparent: it clears the bob's mask bit rather than writing black.
+void fillDisc(UBYTE* frame, int words, int size, int cx, int cy, int r, int color);
+void fillStroke(UBYTE* frame, int words, int size, int x0, int y0, int x1, int y1, int r, int color);
 
 // Procedural placeholder art, generated at startup inside warpmode().
 void generatePlayerBobs(UBYTE* sheet);   // CLASS_BOB_BYTES: 8 directions x 2 anim frames, 32x32
