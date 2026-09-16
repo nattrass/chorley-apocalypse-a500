@@ -72,7 +72,7 @@ per-world load into that ~158KB is what makes four visually distinct worlds affo
 `game/gamedefs.h` holds these numbers as `static_assert`s, so the build fails rather than the
 hardware if a subsystem outgrows its line.
 
-**Settled at the M2 gate: stay double-wide.** The figure above buys a *double-wide* playfield, not
+**Reopened at M4 — see "the flicker" below.** **Settled at the M2 gate: stay double-wide.** The figure above buys a *double-wide* playfield, not
 a double-buffered one — the two cost the same and only one is affordable. The gate measured the
 frame at 4.2x its budget with 24 bobs live, and double buffering moves no blitter work whatever:
 it would have bought a clean-looking 12Hz. The problem was never that the overrun was visible, it
@@ -132,6 +132,39 @@ remaining lever is a variation on "blit less": fewer bobs, or move objects off t
 Enemy counts therefore do **not** stay in the twenties. Four or five 32x32 bobs is what a scrolling
 frame affords today, and that number is the constraint the world designs have to be built against
 until something structural changes.
+
+### The flicker, and the case for double buffering
+
+The M2 gate deferred the tearing question until the frame fitted. M4 answered it, and the answer
+is worse than tearing: **bobs strobe**.
+
+Single buffering means an erased bob is genuinely gone from the screen until it is drawn again.
+With the erase done in a block at the top of the frame, drawing did not start until raster line
+262 under load — below the whole display window of lines 44–251. The raster painted every visible
+line before a single bob went back, so bobs appeared on alternate fields: 25Hz flashing, the player
+included.
+
+Two structural changes cut it a long way without spending anything. The erase is now spread
+through the draw phase, one rect per bob drawn, so a bob is absent only for its own redraw; and the
+tile seam blit moved after the bobs, because it is ~56 lines of blitting in front of them and the
+column it fills is off screen anyway. Start-of-drawing went from 262 to 118 under load and 120 to
+68 when idle.
+
+That is a large improvement and it is not a fix. Anything above screen row `DRW - 44` is still
+painted before its bobs are drawn — the top 74 rows under load. **Only double buffering removes it,**
+and the arithmetic says it cannot be paid for at 5 bitplanes:
+
+| | per buffer | two buffers | headroom left |
+| --- | ---: | ---: | ---: |
+| 5 planes, double-wide, H=272 (today) | 130,560 | 261,120 | fails: ~0 |
+| 5 planes, double-wide, H=240 | 115,200 | 230,400 | 54,528 |
+| 4 planes, double-wide, H=240 | 92,160 | 184,320 | ~132,000 |
+
+The budget assert wants 150KB of per-world headroom, and only the 4-bitplane row comes close. So
+the choice is the one section 3 always said it would be: **16 colours, or a much thinner per-world
+content budget.** Dropping to 4 bitplanes is scope lever 5 and the one that costs the look; it is
+also the only row here that leaves room to build four worlds. This wants deciding before M6 commits
+art to 32 colours, not after.
 
 ### Hardware sprites
 

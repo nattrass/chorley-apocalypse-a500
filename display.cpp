@@ -16,7 +16,7 @@ extern volatile struct Custom *custom;
 //
 // The registers stay valid until something else blits. bobDraw clobbers them, so any run of tile
 // blits has to be preceded by its own tileBlitBegin() -- see the callers in this file and
-// entitiesRestore().
+// restoreNextPending() in bob.cpp.
 void tileBlitBegin(void) {
 	WaitBlt();
 	custom->bltcon0 = 0x09f0; // A_TO_D | DEST | SRCA
@@ -229,16 +229,24 @@ void initHUD(UBYTE* hudBuffer) {
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 152, 20, "FOE:", 7);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 20, "BOBS:", 7);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 32, "LINE:", 7);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 152, 32, "DRW:", 7);
 }
 
 void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground,
-                    int health, int enemies) {
+                    int health, int enemies, int drawLine) {
 	char digits[6];
 
 	if (bobs > 99) bobs = 99;
 	clearHudBox(hudBuffer, 248, 20, 24, 8);
 	formatNumber(digits, bobs, 2);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 248, 20, digits, 7);
+
+	// The line bob drawing began on. Everything above it on screen was painted by the raster
+	// while the bobs were erased, so this number is literally how much of the screen flickers.
+	if (drawLine > 999) drawLine = 999;
+	clearHudBox(hudBuffer, 184, 32, 24, 8);
+	formatNumber(digits, drawLine, 3);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 184, 32, digits, 7);
 
 	if (rasterLine > 9999) rasterLine = 9999;
 	clearHudBox(hudBuffer, 248, 32, 40, 8);

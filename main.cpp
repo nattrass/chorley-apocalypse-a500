@@ -198,6 +198,7 @@ int main() {
 	int  peakLine = 0;
 	int  peakBobs = 0;
 	int  hudTick  = 0;   // HUD refresh cadence: loop iterations, not VBLs
+	int  peakDraw = 0;
 
 	// 6. Main 50Hz Game Loop
 	while (!MouseLeft() && !keyEscPressed()) {
@@ -207,9 +208,10 @@ int main() {
 		WaitLine(0x10);
 		const short fStart = frameCounter;   // paired with fEnd below, to unwrap the line measure
 
-		// 6a. Put the background back under last frame's bobs, before anything moves. The
-		// records carry their own buffer slots, so this is independent of where the camera is.
-		bobRestoreAll(&ctx);
+		// 6a. Hand last frame's rects to the draw phase, which pays them off one at a time as it
+		// draws. Nothing is erased here: on a single-buffered playfield erasing everything up front
+		// is what makes the whole cast strobe.
+		bobFrameBegin();
 
 		// 6b. Input
 		pollKeyboard();
@@ -233,7 +235,28 @@ int main() {
 		ctx.camX = camX;
 		ctx.camY = camY;
 
-		// 6d. Blit whatever tile columns and rows the camera just uncovered
+		// 6d2. Hand the live bullets to the sprite multiplexer. Whatever it places costs the
+		// blitter nothing; what it cannot place falls through to a bob below.
+		const int nBullets = entitiesBullets(bulletEnts);
+		spriteBullets = spritesBuild(spriteChains, spriteSheet, bulletEnts, nBullets,
+		                             sprChains, bulletPlaced, camX, camY);
+
+		// 6e. Restore and draw, interleaved. Each bob puts one of last frame's rects back before
+		// drawing itself, so a bob is missing from the screen only for its own redraw.
+		const int drawStart = (int)((*(volatile ULONG*)0xdff004 >> 8) & 511);
+		if (drawStart > peakDraw) peakDraw = drawStart;
+		liveBobs  = enemiesDraw(&ctx, enemySheet);
+		liveBobs += entitiesDraw(&ctx, playerSheet, bulletSheet, bulletPlaced, frameCounter);
+		bobFrameEnd(&ctx);
+
+		// 6f. Blit whatever tile columns and rows the camera just uncovered.
+		//
+		// This runs *after* the bobs, not before them. It is ~56 raster lines of blitting and it
+		// used to sit between the top of the frame and the first bob, which is time the raster
+		// spends painting a screen the bobs are not in yet. The column it fills is the one the
+		// camera has just uncovered, which the window's margin keeps off screen, so filling it
+		// after the bobs costs nothing visible -- and a bob that did overlap it would be off the
+		// edge of the display anyway.
 		const int curTileX = camX / TILE_SIZE;
 		const int curTileY = camY / TILE_SIZE;
 		if (curTileX != lastTileX || curTileY != lastTileY) {
@@ -242,17 +265,7 @@ int main() {
 			lastTileY = curTileY;
 		}
 
-		// 6d2. Hand the live bullets to the sprite multiplexer. Whatever it places costs the
-		// blitter nothing; what it cannot place falls through to a bob below.
-		const int nBullets = entitiesBullets(bulletEnts);
-		spriteBullets = spritesBuild(spriteChains, spriteSheet, bulletEnts, nBullets,
-		                             sprChains, bulletPlaced, camX, camY);
-
-		// 6e. Draw the bobs and remember what to restore next frame
-		liveBobs  = enemiesDraw(&ctx, enemySheet);
-		liveBobs += entitiesDraw(&ctx, playerSheet, bulletSheet, bulletPlaced, frameCounter);
-
-		// 6f. Hand the new camera position to the copper
+		// 6g. Hand the new camera position to the copper
 		copperIdx ^= 1;
 		buildCopperList(copperLists[copperIdx], camX, camY, playfieldBuffer, hudBuffer, sprChains);
 		custom->cop1lc = (ULONG)copperLists[copperIdx];
@@ -273,9 +286,10 @@ int main() {
 		if (liveBobs > peakBobs)  peakBobs = liveBobs;
 		if ((++hudTick & 15) == 0) {
 			hudSetCounters(hudBuffer, peakBobs, peakLine, playerGroundAttrs(mapAttrs),
-			               playerHealth(), enemiesLiveCount());
+			               playerHealth(), enemiesLiveCount(), peakDraw);
 			peakLine = 0;
 			peakBobs = 0;
+			peakDraw = 0;
 		}
 	}
 

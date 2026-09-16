@@ -108,33 +108,88 @@ bool bobDraw(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int h, int 
 }
 
 void bobRestore(const RenderCtx* ctx, const BobRect* rec) {
+	// The window the buffer holds *now*. Restores used to run before the seam blitter, so a rect
+	// always referred to resident ground; now they run after it, and the camera may have moved on
+	// far enough that some of this rect's columns or rows have been overwritten by new map data.
+	// Writing the old tile into one of those slots would put stale ground over a fresh seam, so
+	// those are skipped -- the seam has already cleaned the bob out of them.
+	const int winC0 = (ctx->camX >> 4) - BUF_ANCHOR;
+	const int winR0 = (ctx->camY >> 4) - BUF_ANCHOR;
+
 	for (int i = 0; i < rec->nr; i++) {
-		const int r  = rec->mapR0 + i;
+		const int r = rec->mapR0 + i;
+		if (r < winR0 || r >= winR0 + BUF_ROWS) continue;
 		const int br = wrapMod(r, BUF_ROWS);
 		for (int j = 0; j < rec->nc; j++) {
 			const int c = rec->mapC0 + j;
+			if (c < winC0 || c >= winC0 + BUF_COLS) continue;
 			blitTile(ctx->tileSheet, ctx->playfield, getMapTile(ctx->map, c, r), rec->bufC0 + j, br);
 		}
 	}
 }
 
 // --- the frame's draw list ------------------------------------------------------------------
+//
+// Two lists, and the reason is flicker.
+//
+// The playfield is single-buffered, so a bob that is erased is really gone from the screen until
+// it is drawn again. The obvious structure -- erase everything at the top of the frame, then move
+// the world, then draw everything -- means every bob is missing for the whole span between those
+// two phases. Measured, that span put the start of drawing at raster line 120 when idle and 262
+// under load, against a display window of lines 44 to 251: at idle the top third of the screen had
+// no bobs in it, and under load the raster had painted the entire frame before a single bob went
+// back. Bobs therefore appeared on alternate fields, which is the 25Hz flashing.
+//
+// So the erase is not done in a block any more. Last frame's rects are kept in prevDrawn, and each
+// one is put back immediately before the next bob is drawn. A bob is now absent only for the span
+// of its own restore-and-redraw rather than for most of a field.
+//
+// The cost is that a restore can now land after a bob it overlaps has been redrawn, clipping a
+// corner of it for one frame. That is a far smaller artefact than the whole cast strobing, and it
+// only happens where two bobs actually overlap.
 
-static BobRect drawn[MAX_DRAWN];
-static int     drawnCount;
+static BobRect listA[MAX_DRAWN];
+static BobRect listB[MAX_DRAWN];
+
+static BobRect* drawn     = listA;   // being filled this frame
+static BobRect* prevDrawn = listB;   // last frame's, waiting to be put back
+static int      drawnCount;
+static int      prevCount;
+static int      prevIndex;
+
+// Restore one pending rect from last frame, if any are left. Each restore re-establishes the tile
+// blit registers because a bob draw sits between them and clobbers them -- still one setup per
+// bob rather than per tile, so most of the saving stands.
+static void restoreNextPending(const RenderCtx* ctx) {
+	if (prevIndex >= prevCount) return;
+	tileBlitBegin();
+	bobRestore(ctx, &prevDrawn[prevIndex++]);
+}
+
+void bobFrameBegin(void) {
+	BobRect* t = prevDrawn;
+	prevDrawn  = drawn;
+	drawn      = t;
+	prevCount  = drawnCount;
+	prevIndex  = 0;
+	drawnCount = 0;
+}
 
 bool bobDrawTracked(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int h, int wx, int wy) {
+	// Pay off one of last frame's rects first, so the erase is spread through the draw phase
+	// instead of sitting in a block in front of it.
+	restoreNextPending(ctx);
+
 	if (drawnCount >= MAX_DRAWN) return false;
 	if (!bobDraw(ctx, frame, srcWords, h, wx, wy, &drawn[drawnCount])) return false;
 	drawnCount++;
 	return true;
 }
 
-void bobRestoreAll(const RenderCtx* ctx) {
-	// One register setup for the whole run of tile blits -- see tileBlitBegin().
-	tileBlitBegin();
-	for (int i = 0; i < drawnCount; i++) bobRestore(ctx, &drawn[i]);
-	drawnCount = 0;
+void bobFrameEnd(const RenderCtx* ctx) {
+	// Anything left over -- bobs that died, went off screen, or were simply more numerous last
+	// frame than this one.
+	while (prevIndex < prevCount) restoreNextPending(ctx);
 }
 
 int bobDrawnCount(void) { return drawnCount; }

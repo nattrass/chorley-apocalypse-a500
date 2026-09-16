@@ -176,18 +176,39 @@ overlapping bobs need no ordering. `bobDraw` records the tile rect and the buffe
 
 ### Frame order
 
-The order in the loop is load-bearing and the reason bobs survive a scrolling background:
+The order is load-bearing, and what it is defending against is **flicker**, not tearing. The
+playfield is single-buffered, so a bob that has been erased is genuinely absent from the screen
+until it is drawn again — and anything still absent when the raster reaches its row is invisible
+for that whole field.
 
 1. `WaitLine(0x10)` — sync above the display window
-2. `entitiesRestore` — the playfield is pure background again
-3. read input, `entitiesUpdate`, `cameraFollow`
-4. `updateTileSeams` for whatever the camera uncovered
-5. `entitiesDraw` — draw and record
-6. `buildCopperList` and hand it to `cop1lc`
+2. `bobFrameBegin` — queues last frame's rects; **nothing is erased here**
+3. read input, `entitiesUpdate`, `enemiesUpdate`, `cameraFollow`
+4. `spritesBuild` — bullets that get a sprite channel cost the blitter nothing
+5. `enemiesDraw` / `entitiesDraw` — each bob restores one queued rect, then draws
+6. `bobFrameEnd` — puts back whatever is still queued
+7. `updateTileSeams` for whatever the camera uncovered
+8. `buildCopperList` and hand it to `cop1lc`
 
-Restore must come before the seams, or a restore would put stale tiles back over a fresh seam. The
-playfield is single-buffered, so from step 2 onward the blitter is racing the raster down the
-screen; the HUD shows the raster line reached at the end of the frame, which is the number to watch.
+Two things in that order are not obvious and both were forced by measurement:
+
+- **The erase is spread through the draw phase, not done in a block in front of it.** Erasing
+  everything up front put the start of drawing at raster line 262 under load, against a display
+  window of lines 44–251 — the raster painted the entire screen before a single bob went back, so
+  bobs only appeared on alternate fields and the whole cast strobed at 25Hz.
+- **The seam blit comes after the bobs.** It is ~56 lines of blitting, and in front of the draw
+  phase that is 56 lines of raster spent on a screen the bobs are not in yet. The column it fills
+  is the one the camera has just uncovered, which the window's margin keeps off screen.
+
+Together those took the start of drawing from line 262 to 118 under load, and 120 to 68 when idle.
+The HUD's `DRW:` field is that number and `LINE:` is where the frame's work ends; **`DRW` is the
+flicker number** — everything above screen row `DRW - 44` was painted before its bobs were drawn.
+Getting `DRW` below 44 entirely needs double buffering, which is a chip RAM decision the budget
+cannot currently pay for at 5 bitplanes.
+
+Because restores now run after the seam blitter rather than before it, `bobRestore` skips any
+column or row the camera has moved out of the loaded window — otherwise it would put a stale tile
+over a fresh seam.
 
 ### Memory / assets
 

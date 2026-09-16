@@ -47,6 +47,6 @@ void initHUD(UBYTE* hudBuffer);
 // the attribute byte under the player, shown as SWHT so the collision layer can be read off the
 // screen rather than taken on trust.
 void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground,
-                    int health, int enemies);
+                    int health, int enemies, int drawLine);
 
 #endif // CHORLEY_DISPLAY_H

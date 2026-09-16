@@ -57,14 +57,19 @@ void bobRestore(const RenderCtx* ctx, const BobRect* rec);
 // about a rect says which subsystem drew it. The player, the bullets that missed a sprite
 // channel, the enemies and the stress grid all register here.
 //
-//   bobDrawTracked()  draws and records, and is the only way anything should draw
-//   bobRestoreAll()   puts every recorded rect back and empties the list
+//   bobFrameBegin()   starts a frame: this frame's list becomes empty, last frame's is queued
+//   bobDrawTracked()  puts one queued rect back, then draws and records -- the only way to draw
+//   bobFrameEnd()     puts back whatever is still queued
+//
+// The restores are spread through the draw phase rather than done in a block before it, because
+// on a single-buffered playfield an erased bob is really gone from the screen. See bob.cpp.
 //
 // Sized for the worst frame: the player, the whole bullet pool, every enemy, and the stress grid.
 #define MAX_DRAWN (1 + MAX_BULLETS + MAX_ENEMIES + STRESS_BOBS)
 
+void bobFrameBegin(void);
 bool bobDrawTracked(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int h, int wx, int wy);
-void bobRestoreAll(const RenderCtx* ctx);
+void bobFrameEnd(const RenderCtx* ctx);
 int  bobDrawnCount(void);
 
 // Procedural drawing primitives, shared by every generator in the project. Startup only --
