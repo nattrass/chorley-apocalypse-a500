@@ -161,6 +161,45 @@ pairs, so one player is four channels and two players is all eight — which is 
 Engine had exactly two. It also hands the whole upper palette to the player art. Worth revisiting
 when the class art is real; not worth it against a placeholder.
 
+
+### The collision layer
+
+Built at M3. A second 128×128 byte layer beside the tile indices, in slow RAM (16KB each, neither
+DMA-visible and neither needing to be), carrying four bits per tile: `ATTR_SOLID`, `ATTR_WATER`,
+`ATTR_HAZARD`, `ATTR_TRIGGER`.
+
+**It is derived, not authored.** `generateMapAttrs()` runs the tile layer through a table of what
+each tile index *is*. Hand-authoring a second layer would mean the art and the collision drift
+apart the first time a tile is repainted; a table cannot drift, because there is only one place
+that says a brick wall is solid. When real level data arrives the table stays and only the tile
+layer stops being procedural.
+
+Where the two disagreed, the table won and the map was corrected: the canal bridge parapets used
+the hazard-stripe tile, which is ground paint you walk straight over, and now use the warning
+border (15), which is solid as well as hazardous. Market stalls are solid — waist-high clutter in
+the art, but a top-down game reads anything you cannot walk through as a wall.
+
+**Water is a hazard, not a wall.** You can walk into the canal and you can shoot across it. Only
+`ATTR_SOLID` stops movement and only `ATTR_SOLID` kills a bullet. What being in water then *does*
+needs the health system, so it arrives with M4; M3 makes the layer observable rather than
+consequential, and the HUD reads the bits under the player as `SWHT`.
+
+Three decisions worth keeping:
+
+- **Collision is a box inset into the bob, and it must be narrower than a tile.** 12 pixels wide
+  against a 16-pixel tile. Movement is 4 pixels straight and 2.75 diagonal so the player never
+  lands tile-aligned; a box as wide as a tile would only fit through a one-tile doorway on the
+  frame it happened to line up, and in practice would refuse to pass. The cost is that the bob
+  overlaps a wall by a few pixels when pressed against one, which is the right way round — a
+  character that clips a wall reads as fine, one that will not fit through a door reads as broken.
+- **The two axes are tested and reverted separately.** Moving both and reverting both stops you
+  dead on any diagonal into a wall. Testing them apart drops only the blocked component, which is
+  what makes a diagonal slide along a wall instead of sticking to it.
+- **Being inside solid ground does not trap you.** Every direction out of a solid tile is itself
+  solid, so a bad spawn or a tile repainted under a standing player would be an unrecoverable
+  lock. If the player's box already overlaps solid, movement is allowed unconditionally. This is
+  not hypothetical: M3's first run spawned the player inside a market stall, and without the rule
+  the game was simply unplayable.
 ## 4. The four worlds
 
 Real Chorley geography, walked outward and upward from the town centre. Each world is a tile

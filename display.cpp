@@ -219,16 +219,18 @@ void initHUD(UBYTE* hudBuffer) {
 		row[39] |= 0x01;
 	}
 
-	// 3. Fixed text. Eight pixels per character, so nothing may start past x=248.
+	// 3. Fixed text. Eight pixels per character and drawTextPlanar clips nothing, so an n
+	// character field has to start at or before 320 - 8n, and no row may start past y = 40.
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8,  8, "CHORLEY APOCALYPSE", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 168,  8, "M2: PLAYER", 5);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 168,  8, "M3: MAP", 5);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 232,  8, "GROUND:", 7);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 20, "JOY/WASD MOVE FIRE=SPACE", 3);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 32, "T: STRESS  ESC/LMB: EXIT", 6);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 20, "BOBS:", 7);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 32, "LINE:", 7);
 }
 
-void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine) {
+void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground) {
 	char digits[6];
 
 	if (bobs > 99) bobs = 99;
@@ -240,4 +242,15 @@ void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine) {
 	clearHudBox(hudBuffer, 248, 32, 40, 8);
 	formatNumber(digits, rasterLine, 4);
 	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 248, 32, digits, 7);
+
+	// Solid / Water / Hazard / Trigger, each letter lit only where its bit is set.
+	char g[5];
+	g[0] = (ground & ATTR_SOLID)   ? 'S' : '-';
+	g[1] = (ground & ATTR_WATER)   ? 'W' : '-';
+	g[2] = (ground & ATTR_HAZARD)  ? 'H' : '-';
+	g[3] = (ground & ATTR_TRIGGER) ? 'T' : '-';
+	g[4] = 0;
+	clearHudBox(hudBuffer, 288, 8, 32, 8);
+	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 288, 8, g,
+	               (ground & ATTR_HAZARD) ? 5 : 7);
 }

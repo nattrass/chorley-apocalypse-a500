@@ -63,7 +63,9 @@ void generateMap(UBYTE* map) {
 		for (int y = 42; y <= 54; y++) {
 			for (int x = bc - 2; x <= bc + 2; x++) {
 				if (x == bc - 2 || x == bc + 2) {
-					map[y * MAP_W + x] = 14; // Hazard bridge barrier
+					// 15, not 14: the parapet is the only thing between the deck and the canal,
+					// so it has to be solid. 14 is ground paint and you walk straight over it.
+					map[y * MAP_W + x] = 15; // Bridge parapet
 				} else {
 					map[y * MAP_W + x] = 6; // Metal bridge decking
 				}
@@ -150,4 +152,59 @@ void generateMap(UBYTE* map) {
 	map[118 * MAP_W + 95] = 4;
 	map[118 * MAP_W + 118] = 4;
 	map[111 * MAP_W + 106] = 31; // Master broadcast node beacon!
+}
+
+// --- collision layer --------------------------------------------------------------------------
+
+// What each tile index *is*, in collision terms. Indexed by tile number; the comments are the
+// tile names from tiles.cpp and the two have to stay in step.
+//
+// Two judgement calls worth knowing about:
+//
+//   - The market stalls (8, 9) are solid. They are waist-high clutter in the art, but a top-down
+//     game reads anything you cannot walk through as a wall, and stalls you can walk through stop
+//     the market square being a space at all.
+//   - Hazard stripes (14) are paint, not a barrier: they mark the ground around the stalls. The
+//     canal bridge parapets needed something you actually cannot cross, so those use 15, which is
+//     solid as well as hazardous.
+static const UBYTE tileAttrs[TILE_COUNT_USED] = {
+	0,                            //  0 Cobblestone 1
+	0,                            //  1 Cobblestone 2
+	ATTR_SOLID,                   //  2 Red Brick Wall
+	ATTR_SOLID,                   //  3 Dark Brick with Vent
+	ATTR_SOLID,                   //  4 Stone Pillar / Ashlar Wall
+	0,                            //  5 Stone Flagstones
+	0,                            //  6 Diamond Metal Plate
+	0,                            //  7 Metal Floor Grate
+	ATTR_SOLID,                   //  8 Market Stall Wood Planking
+	ATTR_SOLID,                   //  9 Dark Weathered Wood
+	ATTR_WATER | ATTR_HAZARD,     // 10 Canal Water 1
+	ATTR_WATER | ATTR_HAZARD,     // 11 Deep Canal Water
+	0,                            // 12 Towpath Grass
+	0,                            // 13 Moor Mud / Bog
+	ATTR_HAZARD,                  // 14 Hazard Stripes -- paint on the ground
+	ATTR_SOLID | ATTR_HAZARD,     // 15 Warning Border -- the canal bridge parapet
+	ATTR_SOLID,                   // 16 Polished Brass Panel
+	ATTR_SOLID | ATTR_HAZARD,     // 17 Cogs / Clockwork Gears
+	ATTR_SOLID,                   // 18 Horizontal Steam Pipe
+	ATTR_SOLID,                   // 19 Vertical Steam Pipe
+	ATTR_SOLID,                   // 20 Pipe Cross Junction
+	ATTR_SOLID,                   // 21 Riveted Boiler Iron
+	ATTR_HAZARD,                  // 22 Steam Vent Grate -- walkable, and it will hurt
+	0,                            // 23 Railway Ballast
+	0,                            // 24 Horizontal Railway Track
+	0,                            // 25 Vertical Railway Track
+	ATTR_SOLID,                   // 26 Stone Arch Left
+	ATTR_SOLID,                   // 27 Stone Arch Right
+	0,                            // 28 Winter Hill Cyan Broadcast Circuit
+	0,                            // 29 Winter Hill Magenta Broadcast Signal
+	ATTR_TRIGGER,                 // 30 Inactive Node
+	ATTR_TRIGGER,                 // 31 Active Node
+};
+
+void generateMapAttrs(const UBYTE* map, UBYTE* attrs) {
+	for (int i = 0; i < MAP_W * MAP_H; i++) {
+		const UBYTE t = map[i];
+		attrs[i] = (t < TILE_COUNT_USED) ? tileAttrs[t] : 0;
+	}
 }

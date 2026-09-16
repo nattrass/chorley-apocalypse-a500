@@ -16,11 +16,17 @@ update it when one changes.
 milestone, what "done" means for each, and the profiling gates. Its "Current position" section at
 the bottom says what to work on next; keep it accurate as milestones land.
 
-**Status: pre-alpha — the engine exists, the game does not.** M0-M2 are done: the system takeover
-is modularised, a 50Hz four-way scrolling tilemap runs over a procedural 128x128 map, and a player
-with eight-way movement, eight-way latched fire and a bullet pool draws and restores over it. Every
-pixel on screen is placeholder art generated at startup — numbered tiles, a stick-figure Mill-Hand,
-no Chorley yet. `image.bpl` / `bob.bpl` are leftover art from the
+**Status: pre-alpha — the engine exists, the game does not.** M0-M3 are done: the system takeover
+is modularised, a 50Hz four-way scrolling tilemap runs over a procedural 128x128 map, a player with
+eight-way movement, eight-way latched fire and a bullet pool draws and restores over it, and a
+tile attribute layer stops the player and their shots at walls. Bullets ride hardware sprites
+rather than the blitter. **The M2 gate was run and failed**: the frame budget is 296 raster lines
+and 24 bobs cost 1,315, so the optimisation pass that followed got it to 961 and what a scrolling
+frame actually affords is four or five 32x32 bobs, not the twenty the design assumed. That number
+is the standing constraint on enemy counts — see DESIGN.md section 3.
+
+Every pixel on screen is placeholder art generated at startup — numbered tiles, a stick-figure
+Mill-Hand, no Chorley yet. `image.bpl` / `bob.bpl` are leftover art from the
 [amiga-debug](https://github.com/BartmanAbyss/vscode-amiga-debug) VSCode extension template this
 repo started life as, still committed but unreferenced; `testmod.p61` is that template music and is
 still playing.
@@ -41,7 +47,7 @@ asset and engine decision in the project.
 
 `game/gamedefs.h` encodes that budget as `static_assert`s — display and playfield geometry, tile and
 bob layouts, and per-subsystem `BUDGET_*` reserves that sum to a compile-time total. Currently
-362,720 of 524,288 bytes, with ~158KB held back for per-world tile sets and enemies. It is included
+369,920 of 524,288 bytes, with ~151KB held back for per-world tile sets and enemies. It is included
 from `main.cpp` so it always compiles. **When a subsystem needs to grow, raise its `BUDGET_*` define
 and let the assert re-check the total — do not delete the assert.**
 
@@ -87,8 +93,8 @@ configuration, since that is the shipping target and not merely a compatibility 
 
 ## Architecture
 
-The engine as it stands after M2: a scrolling tilemap with a player, bullets and bob restore over
-it. The template demo it grew out of is gone from `main.cpp`, but its idioms — the system takeover,
+The engine as it stands after M3: a scrolling tilemap with a player, sprite bullets and bob restore
+over it, and a tile attribute layer the player and their shots collide against. The template demo it grew out of is gone from `main.cpp`, but its idioms — the system takeover,
 copper list building, the blitter register sequence, the interrupt install — carry straight
 through, so follow them rather than replacing them.
 
@@ -99,10 +105,10 @@ through, so follow them rather than replacing them.
 | `copper.h` | `copSetPlanes`/`copWaitY`/`copSetColor`/`screenScanDefault`, all `always_inline` |
 | `display.cpp` / `.h` | `blitTile`, the playfield window, `buildCopperList`, the HUD |
 | `tiles.cpp` / `.h` | The 32-colour palette, the procedural tile sheet, `drawTextPlanar` |
-| `map.cpp` / `.h` | The procedural 128x128 Chorley map and `getMapTile` |
+| `map.cpp` / `.h` | The procedural 128x128 Chorley map, the tile-to-attribute table, `getMapTile` / `getMapAttr` |
 | `bob.cpp` / `.h` | `bobDraw`/`bobRestore` and the procedural player and bullet bobs |
 | `sprites.cpp` / `.h` | Bullets on hardware sprite channels 6-7, with vertical multiplexing |
-| `player.cpp` / `.h` | Player state, eight-way move and fire, the bullet pool, the camera |
+| `player.cpp` / `.h` | Player state, eight-way move and fire, map collision, the bullet pool, the camera |
 | `keyboard.cpp` / `.h` | Raw CIA-A keyboard polling |
 | `music.cpp` / `.h` | The P61 glue |
 

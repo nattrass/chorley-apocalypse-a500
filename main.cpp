@@ -61,9 +61,11 @@ int main() {
 	DOSBase = (struct DosLibrary*)OpenLibrary((CONST_STRPTR)"dos.library", 0);
 	if (!DOSBase) Exit(0);
 
-	// Start in the Flat Iron market square
-	const int startX = 320;
-	const int startY = 320;
+	// Start in the Flat Iron market square, in the aisle between two stall clusters. The stalls
+	// sit on a 6 tile grid from (8,8) and are 2x2, so tile (11,11) is clear ground -- (20,20),
+	// where this used to start, is the middle of a stall and the collision layer now means that.
+	const int startX = 11 * TILE_SIZE;
+	const int startY = 11 * TILE_SIZE;
 	int camX = startX + BOB_W / 2 - SCREEN_W / 2;
 	int camY = startY + BOB_H / 2 - VIEW_H / 2;
 	if (camX < 0) camX = 0;
@@ -81,6 +83,7 @@ int main() {
 	UWORD* spriteChains = NULL;
 	USHORT* copperLists[2] = { NULL, NULL };
 	UBYTE* mapData = NULL;
+	UBYTE* mapAttrs = NULL;
 
 	warpmode(1);
 
@@ -95,11 +98,14 @@ int main() {
 	copperLists[0]  = (USHORT*)AllocMem(1024, MEMF_CHIP | MEMF_CLEAR);
 	copperLists[1]  = (USHORT*)AllocMem(1024, MEMF_CHIP | MEMF_CLEAR);
 
-	// 2. Allocate Slow/Fast RAM for 128x128 map
-	mapData = (UBYTE*)AllocMem(MAP_BYTES, MEMF_PUBLIC | MEMF_CLEAR);
+	// 2. Allocate Slow/Fast RAM for the 128x128 map. Neither layer is touched by a custom chip,
+	// so neither has to be chip RAM -- which matters, because together they are 32KB.
+	mapData  = (UBYTE*)AllocMem(MAP_BYTES, MEMF_PUBLIC | MEMF_CLEAR);
+	mapAttrs = (UBYTE*)AllocMem(MAP_BYTES, MEMF_PUBLIC | MEMF_CLEAR);
 
 	if (!playfieldBuffer || !tileSheet || !hudBuffer || !playerSheet || !bulletSheet ||
-	    !spriteSheet || !spriteChains || !copperLists[0] || !copperLists[1] || !mapData) {
+	    !spriteSheet || !spriteChains || !copperLists[0] || !copperLists[1] ||
+	    !mapData || !mapAttrs) {
 		KPrintF("Memory allocation failed!\n");
 		warpmode(0);
 		Exit(0);
@@ -108,6 +114,7 @@ int main() {
 	// 3. Procedural asset and map generation during warpmode (CPU only)
 	generateTileSheet(tileSheet);
 	generateMap(mapData);
+	generateMapAttrs(mapData, mapAttrs);
 	generatePlayerBobs(playerSheet);
 	generateBulletBobs(bulletSheet);
 	generateBulletSprites(spriteSheet);
@@ -210,7 +217,7 @@ int main() {
 		stressKeyPrev = stressKey;
 
 		// 6c. Move the world
-		entitiesUpdate(&in, frameCounter);
+		entitiesUpdate(&in, mapAttrs, frameCounter);
 		cameraFollow(&camX, &camY);
 		ctx.camX = camX;
 		ctx.camY = camY;
@@ -253,7 +260,7 @@ int main() {
 		if (rasterLine > peakLine) peakLine = rasterLine;
 		if (liveBobs > peakBobs)  peakBobs = liveBobs;
 		if ((++hudTick & 15) == 0) {
-			hudSetCounters(hudBuffer, peakBobs, peakLine);
+			hudSetCounters(hudBuffer, peakBobs, peakLine, playerGroundAttrs(mapAttrs));
 			peakLine = 0;
 			peakBobs = 0;
 		}
@@ -274,6 +281,7 @@ int main() {
 	FreeMem(copperLists[0], 1024);
 	FreeMem(copperLists[1], 1024);
 	FreeMem(mapData, MAP_BYTES);
+	FreeMem(mapAttrs, MAP_BYTES);
 
 	FreeSystem();
 

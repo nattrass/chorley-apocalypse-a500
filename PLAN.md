@@ -99,6 +99,12 @@ held at the worst of the last 16 frames: past 312 is a dropped frame.
 
 **Done when:** walls stop you, walls stop bullets, water reads as hazard.
 
+**Done.** The layer is derived from the tile indices through a table rather than authored beside
+them, so art and collision cannot drift apart. Collision is an inset box, narrower than a tile so
+one-tile doorways stay passable, with the two axes tested separately so diagonals slide along walls
+instead of sticking. Water and hazard are observable on the HUD but not yet consequential -- acting
+on them needs health, which is M4. See DESIGN.md's collision section.
+
 ### M4 — Enemies
 - Enemy pool, spawn from map data, state machine: idle → chase → shoot → die.
 - Damage in both directions, health, death animation.
@@ -223,39 +229,45 @@ A1200 is not a scope lever, it is a different project.
 
 ## Current position
 
-**M2 is done and the gate has been run.** It failed, hard, and the failure has been worked:
+**M3 is done.** The attribute layer, player-vs-map and bullet-vs-map collision all work, verified
+on the A500 config:
 
-- **At the gate:** 24 bobs live cost 1,315 raster lines against a 296-line budget — 4.2 frames of
-  work per frame, about 12Hz. Scrolling made it 1,437. The HUD was also under-reporting it: `vposr`
-  wraps at 313, so an overrunning frame read back as a *small* number and looked fast. The counter
-  now unwraps by counting the VBLs a frame crosses.
-- **After the optimisation pass:** 961 static, 1,022 scrolling. ~37 lines per 32x32 bob, down from
-  ~54, and a scrolling frame affords **4–5 bobs** where it afforded 3.
-- Three things did it, all recorded in DESIGN.md section 3: `%` on the 68000 is a `__divsi3` call
-  and was being made twice per tile and twice per bob; blitter register setup cost more than the
-  small blits it wrapped; and bullets moved off the blitter onto hardware sprite channels 6 and 7,
-  with a bob fallback for the rows the two channels cannot cover.
-- **Tearing was not judged.** Above 312 lines the artefacts are gross rather than subtle — bobs are
-  absent from the screen more often than not — so the question is not answerable until the frame
-  fits. It gets asked again at a bob count that runs.
+- **Walls stop you.** Driving into the map boundary and into the mill's north wall both halt the
+  player, and a diagonal into a wall slides along it rather than sticking, because the two axes are
+  tested and reverted separately.
+- **Walls stop bullets.** Firing into the boundary wall holds at `BOBS:01` — every shot dies on
+  contact. The same input across open ground reaches `BOBS:13`.
+- **Water reads as hazard.** Walking into the Leeds & Liverpool canal reads `GROUND:-WH-`, and the
+  player walks through it: water is a hazard, not a wall, and you can shoot across it. `---T` on
+  the market square node confirms the fourth bit.
 
-**The number that matters now: four or five 32x32 bobs, not twenty.** That is the real constraint
-on M4's enemy counts and on every world design after it, and DESIGN.md has been corrected to say
-so. It is not obviously fatal — a Chaos Engine screen is often four or five live things — but it
-is a long way from what the plan assumed, and it should be treated as a standing constraint rather
-than something the next optimisation pass will hand back.
+Two things M3 turned up that were not on the list:
 
-**Next action: M3 — the map becomes real.** The attribute layer and collision are pure CPU and
-slow-RAM work and add no blitter load, so they are unaffected by the above and can start now.
+- The player spawned **inside a market stall**, which only became a problem once stalls were solid.
+  Spawn moved to the aisle at tile (11,11) — and, more importantly, being inside solid ground no
+  longer traps you, because every direction out of a solid tile is itself solid. Without that rule
+  a single bad tile is an unrecoverable lock.
+- The canal **bridge parapets were ground paint**, tile 14, which you walk straight over into the
+  water. They are now tile 15, solid as well as hazardous.
 
-Left on the table, deliberately, in rough order of value:
+Both are written up in DESIGN.md's collision section along with why the collision box has to be
+narrower than a tile.
 
-1. **Stop blitting every seam tile twice.** Each tile goes into both buffer halves in the same
-   frame; the display reads one. Deferring the second copy would give back roughly half the
-   remaining 56-line seam cost. Not done because the optimisation pass more than halved that cost
-   already (it was 125 lines), and the duplication is a load-bearing invariant that M2's off-target
-   sweep verified exhaustively — ~28 lines is not worth breaking it for without a reason.
-2. **The player on sprites.** Four channels for one 32x32 player at 15 colours. Worth doing when
-   the class art is real.
-3. **Bullet rate and lifetime are now performance parameters.** A 24-bullet pool emptied sideways
-   still overruns; `FIRE_INTERVAL` and `BULLET_LIFE` are the knobs.
+**Next action: M4 — enemies.** The enemy pool, spawn-from-map-data, the idle → chase → shoot → die
+state machine, damage in both directions and health. It is the milestone where the game first
+exists as a game, and the first one to spend the frame budget M2 measured.
+
+Carry into it:
+
+1. **Four or five 32x32 bobs is the budget**, not twenty. Enemy counts have to be designed against
+   that number, and it is the constraint on every world design after it.
+2. **Health lands here, and hazards start mattering.** M3 makes `ATTR_WATER` and `ATTR_HAZARD`
+   observable but not consequential; what standing in the canal or on a steam vent actually does
+   is an M4 decision.
+3. **Bullet rate and lifetime are performance parameters.** A 24-bullet pool emptied sideways still
+   overruns the frame; `FIRE_INTERVAL` and `BULLET_LIFE` are the knobs, and enemy fire will add to
+   the same pool pressure.
+
+Left on the table from M2, unchanged: deferring the seam's second blit (~28 lines, against breaking
+a verified invariant), and putting the player on sprites (four channels, worth doing when the class
+art is real).

@@ -20,6 +20,12 @@
 
 #define BULLET_SPEED    6                       // pixels/frame
 #define BULLET_LIFE     60                      // frames
+
+// Collision tests where a bullet *is*, once per frame. A bullet that crossed a whole tile in one
+// step could start one side of a wall and end the other without ever being tested inside it, so
+// the step has to stay shorter than a tile. Raising BULLET_SPEED past 15 means sweeping the step
+// instead of sampling its end, which is a good deal more work than this assert is.
+static_assert(BULLET_SPEED < TILE_SIZE, "a bullet step must be shorter than a tile or it tunnels through walls");
 #define FIRE_INTERVAL   4                       // frames between shots while fire is held
 
 // Camera dead zone: the player can move this far from centre before the camera follows, so
@@ -41,8 +47,13 @@ void entitiesInit(int startWorldX, int startWorldY);
 // Step 1 of the frame: put back the background under everything drawn last frame.
 void entitiesRestore(const RenderCtx* ctx);
 
-// Step 2: move the player, latch the fire direction, run the bullets.
-void entitiesUpdate(const PlayerInput* in, short frame);
+// Step 2: move the player, latch the fire direction, run the bullets. attrs is the collision
+// layer: solid stops the player and kills bullets, everything else is reported, not enforced.
+void entitiesUpdate(const PlayerInput* in, const UBYTE* attrs, short frame);
+
+// The attribute bits under the player's collision box, for the HUD. M3 makes the layer
+// observable; acting on water and hazard needs the health system, which is M4.
+UBYTE playerGroundAttrs(const UBYTE* attrs);
 
 // Step 2b: follow the player, dead zone first, then clamped to the map.
 void cameraFollow(int* camX, int* camY);

@@ -90,7 +90,24 @@ void entitiesRestore(const RenderCtx* ctx) {
 	drawnCount = 0;
 }
 
-void entitiesUpdate(const PlayerInput* in, short frame) {
+// Does the player's box overlap solid ground at this world position?
+static bool playerSolidAt(const UBYTE* attrs, int fpX, int fpY) {
+	const int x = (fpX >> FP_SHIFT) + PLAYER_BOX_X;
+	const int y = (fpY >> FP_SHIFT) + PLAYER_BOX_Y;
+	return (attrAtBox(attrs, x, y, PLAYER_BOX_W, PLAYER_BOX_H) & ATTR_SOLID) != 0;
+}
+
+// May the player move to this position?
+//
+// Yes if it is clear -- and also yes if the player is *already* standing in solid ground, which
+// is the difference between a wall that stops you and level data that traps you forever. A bad
+// spawn or a tile repainted under a standing player would otherwise be an unrecoverable lock,
+// because every direction out of a solid tile is itself solid.
+static bool playerMayMove(const UBYTE* attrs, int fpX, int fpY, bool stuck) {
+	return stuck || !playerSolidAt(attrs, fpX, fpY);
+}
+
+void entitiesUpdate(const PlayerInput* in, const UBYTE* attrs, short frame) {
 	(void)frame;
 
 	const int moveDir = stickDirection(in);
@@ -107,8 +124,17 @@ void entitiesUpdate(const PlayerInput* in, short frame) {
 
 	if (moveDir >= 0) {
 		const int step = PLAYER_SPEED * FP_ONE;
-		player.x += dirX[moveDir] * step / 16;
-		player.y += dirY[moveDir] * step / 16;
+		const bool stuck = playerSolidAt(attrs, player.x, player.y);
+
+		// One axis at a time, each reverted on its own. Moving both and reverting both would
+		// stop you dead on any diagonal into a wall; testing them separately means the blocked
+		// component is dropped and the free one still happens, which is what makes a diagonal
+		// slide along a wall instead of sticking to it.
+		const int newX = player.x + dirX[moveDir] * step / 16;
+		if (playerMayMove(attrs, newX, player.y, stuck)) player.x = newX;
+
+		const int newY = player.y + dirY[moveDir] * step / 16;
+		if (playerMayMove(attrs, player.x, newY, stuck)) player.y = newY;
 
 		if (++player.animTimer >= PLAYER_ANIM_RATE) {
 			player.animTimer = 0;
@@ -119,7 +145,8 @@ void entitiesUpdate(const PlayerInput* in, short frame) {
 		player.animFrame = 0;
 	}
 
-	// Map edges. Walls arrive with the attribute layer in M3.
+	// Map edges. The border tiles are solid so the walk test already stops you, but the clamp
+	// stays as the backstop that keeps a coordinate in range whatever the level data says.
 	const int maxX = (MAP_PIXEL_W - BOB_W) * FP_ONE;
 	const int maxY = (MAP_PIXEL_H - BOB_H) * FP_ONE;
 	if (player.x < 0) player.x = 0; else if (player.x > maxX) player.x = maxX;
@@ -139,7 +166,12 @@ void entitiesUpdate(const PlayerInput* in, short frame) {
 
 		const int px = bullets[i].x >> FP_SHIFT;
 		const int py = bullets[i].y >> FP_SHIFT;
-		if (--bullets[i].life == 0 ||
+
+		// Walls stop shots. Water and hazards do not -- you can shoot across the canal.
+		const UBYTE hit = attrAtBox(attrs, px + BULLET_BOX_X, py + BULLET_BOX_Y,
+		                            BULLET_BOX_W, BULLET_BOX_H);
+
+		if (--bullets[i].life == 0 || (hit & ATTR_SOLID) ||
 		    px < -BULLET_W || px > MAP_PIXEL_W || py < -BULLET_H || py > MAP_PIXEL_H)
 			bullets[i].active = false;
 	}
@@ -246,6 +278,12 @@ int entitiesBullets(SpriteEnt* out) {
 
 void entitiesToggleStress() { stressOn = !stressOn; }
 bool entitiesStressOn()     { return stressOn; }
+
+UBYTE playerGroundAttrs(const UBYTE* attrs) {
+	return attrAtBox(attrs, (player.x >> FP_SHIFT) + PLAYER_BOX_X,
+	                        (player.y >> FP_SHIFT) + PLAYER_BOX_Y,
+	                        PLAYER_BOX_W, PLAYER_BOX_H);
+}
 
 int playerX() { return player.x >> FP_SHIFT; }
 int playerY() { return player.y >> FP_SHIFT; }

@@ -43,7 +43,9 @@ USHORT* buildCopperList(USHORT* copList, int camX, int camY, const UBYTE* playfi
 void initHUD(UBYTE* hudBuffer);
 
 // Refresh the live bob count and the raster line reached at the end of frame work. The line
-// number is the M2 gate readout: it is how far down the frame the CPU and blitter got.
-void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine);
+// number is the M2 gate readout: it is how far down the frame the CPU and blitter got. ground is
+// the attribute byte under the player, shown as SWHT so the collision layer can be read off the
+// screen rather than taken on trust.
+void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground);
 
 #endif // CHORLEY_DISPLAY_H

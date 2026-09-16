@@ -22,6 +22,7 @@
 #define TILE_SIZE       16
 #define TILE_BYTES      (TILE_SIZE / 8 * TILE_SIZE * BITPLANES)   // 160, interleaved
 #define TILE_COUNT      256
+#define TILE_COUNT_USED 32                      // indices the placeholder art and the attr table define
 #define TILESHEET_BYTES (TILE_BYTES * TILE_COUNT)
 
 // --- Playfield -----------------------------------------------------------------------------
@@ -85,11 +86,34 @@ __attribute__((always_inline)) static inline int wrapMod(int v, int m) {
 #define MAP_H           128
 #define MAP_BYTES       (MAP_W * MAP_H)         // per layer
 
-// Attribute bits for the collision layer (milestone 3)
+// Attribute bits for the collision layer
 #define ATTR_SOLID      (1 << 0)
 #define ATTR_WATER      (1 << 1)
 #define ATTR_HAZARD     (1 << 2)
 #define ATTR_TRIGGER    (1 << 3)
+
+// The player's collision box, inset into the 32x32 bob. A top-down character collides on the
+// ground it stands on, not on its head and shoulders, so the box is narrower than the sprite and
+// sits low in it -- that is what lets you walk a shoulder past a wall corner without catching.
+//
+// The width is the load-bearing number and 12 is not arbitrary: **the box has to be narrower than
+// a tile**, or a one-tile gap becomes impassable. Movement is 4 pixels straight and 2.75 diagonal,
+// so the player never lands tile-aligned; a 16-wide box in a 16-wide doorway would only fit on the
+// one frame it happened to line up, and in practice would simply refuse to go through. 12 leaves
+// 4 pixels of slack. The cost is that the bob visibly overlaps a wall by a few pixels when it is
+// pressed against one, which is the right way round -- a character that clips a wall reads as
+// fine, one that will not fit through a door reads as broken.
+#define PLAYER_BOX_X    10
+#define PLAYER_BOX_Y    14
+#define PLAYER_BOX_W    12
+#define PLAYER_BOX_H    14
+
+// Bullets collide on a small box about their centre rather than a point, so a shot along a wall
+// does not slip between two tiles' worth of sampling.
+#define BULLET_BOX_X    5
+#define BULLET_BOX_Y    5
+#define BULLET_BOX_W    6
+#define BULLET_BOX_H    6
 
 // --- Bobs ----------------------------------------------------------------------------------
 // Interleaved with an interleaved mask, same layout as bob.bpl: each plane row is followed by
@@ -152,6 +176,13 @@ __attribute__((always_inline)) static inline int wrapMod(int v, int m) {
 // handle partial tiles, which it does not.
 static_assert(PLAYFIELD_HALF_W % TILE_SIZE == 0, "playfield half-width must be a whole tile count");
 static_assert(PLAYFIELD_H % TILE_SIZE == 0, "playfield height must be a whole tile count");
+
+// attrAtBox() tests four corners, which is only exact while a box fits inside two tiles on each
+// axis. Grow a box past a tile and it could straddle three, and the middle one would go untested.
+static_assert(PLAYER_BOX_W <= TILE_SIZE && PLAYER_BOX_H <= TILE_SIZE,
+	"player collision box must fit within one tile so the four-corner test stays exact");
+static_assert(BULLET_BOX_W <= TILE_SIZE && BULLET_BOX_H <= TILE_SIZE,
+	"bullet collision box must fit within one tile so the four-corner test stays exact");
 
 // Margin of at least one tile each way, or a scroll step can outrun the edge blit.
 static_assert(PLAYFIELD_HALF_W >= SCREEN_W + TILE_SIZE, "playfield needs >=1 tile of horizontal margin");
