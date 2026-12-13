@@ -59,8 +59,8 @@ to live in the 512KB chip half. Code, tile maps, enemy tables and precalc go in 
 | Tile sheet, 256 tiles | 40,960 | 16x16x5 interleaved, 160 bytes/tile |
 | Player bobs, 2 classes loaded | 61,440 | 32x32, 8 directions x 2 frames, 1,920 bytes/frame with mask and the shift guard word |
 | Enemy bobs | ~40,000 | Per-world set, loaded on level entry |
-| Explosions, pickups | ~10,000 | 16x16. Bullets moved to hardware sprites at the M2 gate |
-| HUD panel | 5,760 | 320x48x3 via copper split — fewer bitplanes below the play area |
+| Explosions | ~10,000 | 16x16. Bullets moved to hardware sprites at the M2 gate, pickups became tiles at M5 |
+| HUD panel | 5,760 | 320x48x3 via copper split — fewer bitplanes below the play area, its own 8 colours loaded at the split |
 | Music module | ~60,000 | P61, one per world |
 | Copper lists | ~4,000 | Double buffered, plus the panel split |
 | Blitter scratch / restore | ~10,000 | |
@@ -233,6 +233,45 @@ Three decisions worth keeping:
   lock. If the player's box already overlaps solid, movement is allowed unconditionally. This is
   not hypothetical: M3's first run spawned the player inside a market stall, and without the rule
   the game was simply unplayable.
+
+**Revised at M5: deep water is a wall you can shoot across.** Level structure needs barriers, and
+a canal you can wade straight through is not one. `ATTR_LOW` stops walkers but not bullets, and the
+canal's middle channel carries it while its margins stay shallow and merely hurt. So "water is a
+hazard, not a wall" still holds for shallow water. It is not true of the channel. `ATTR_LOW` is also
+the right attribute for anything waist-high that should not block fire, and the market stalls are a
+candidate if they ever want to stop being solid.
+
+### Level structure
+
+Built at M5. **Every level object is a map tile:** nodes, gates, the exit, Brass and Chorley cakes.
+None of them is a bob or a sprite. That decision came straight out of the frame budget. A bob is
+~37 raster lines and the frame has none to spare, and sprites cost palette entries and channels
+that bullets are already using. A tile costs nothing per frame because it is background, so the
+restore path redraws it for free. Changing one is a map write plus one tile blit into each buffer
+half. The cost is that objects cannot move or animate, which nodes, gates and pickups do not need
+to. It also takes pickups off `BUDGET_FX_BOBS`: they now live in tile sheet slots that were already
+paid for.
+
+- **Nodes are walked on, not shot.** Switching one on lights it and opens every gate in its group.
+  The exit is sealed until every node is on, and touching it while sealed says so on the HUD.
+- **Gates only open.** A gate closing on a player would trigger the "already inside solid ground"
+  rule and let them walk through walls.
+- **Pickups are placed by intent, not by exact coordinate.** The level table says where one is
+  wanted, and placement takes the nearest plain floor within two tiles. A pickup never sits on a
+  hazard or in a wall, and an edit to the terrain moves a pickup a little instead of losing it.
+- **A cake is left on the floor at full Stamina.** Eating it would punish exactly the player who is
+  doing well.
+- **Killed enemies stay dead for the level, and drop Brass.** Before M5 a kill re-armed its spawn,
+  and a spawn near the screen woke again the next frame, so no room could be cleared. With Brass
+  drops that would also have been an endless money supply. An enemy that wanders off screen still
+  goes back to sleep and returns.
+- **Brass is a run-wide total**, kept across levels for M7's Astley Hall to spend.
+
+The placeholder level asks for the Chaos Engine shape. Node 1 in the market opens a bridge. Node 2
+is deep in the mill, whose pipes split the floor into quarters joined by one-tile gaps, and it opens
+the wall onto the moor. Node 3 at the mast opens the road home, and the exit, visible and sealed
+since the start, is back up by the railway. A flood fill of the generated map confirmed that each
+node is unreachable until the one before it is on.
 ## 4. The four worlds
 
 Real Chorley geography, walked outward and upward from the town centre. Each world is a tile

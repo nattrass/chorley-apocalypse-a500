@@ -49,6 +49,12 @@ static void blitMapTile(const UBYTE* map, const UBYTE* tileSheet, UBYTE* playfie
 	blitTile(tileSheet, playfield, tile, bc + BUF_COLS, br);
 }
 
+// The map window the buffer actually holds, as of the last fill or seam blit. It is tracked here
+// rather than derived from the camera because the camera moves before the seams catch up with it:
+// only these two numbers say for certain which map tiles have a home in the buffer right now.
+static int  loadedC0, loadedR0;
+static bool loadedValid;
+
 void initPlayfield(UBYTE* playfield, const UBYTE* tileSheet, const UBYTE* map, int startCamX, int startCamY) {
 	const int c0 = (startCamX / TILE_SIZE) - BUF_ANCHOR;
 	const int r0 = (startCamY / TILE_SIZE) - BUF_ANCHOR;
@@ -57,6 +63,22 @@ void initPlayfield(UBYTE* playfield, const UBYTE* tileSheet, const UBYTE* map, i
 	for (int r = r0; r < r0 + BUF_ROWS; r++)
 		for (int c = c0; c < c0 + BUF_COLS; c++)
 			blitMapTile(map, tileSheet, playfield, c, r);
+
+	loadedC0    = c0;
+	loadedR0    = r0;
+	loadedValid = true;
+}
+
+void playfieldInvalidate(void) { loadedValid = false; }
+
+void playfieldPokeTile(const UBYTE* map, const UBYTE* tileSheet, UBYTE* playfield, int c, int r) {
+	// Outside the window there is nothing to update: the seam blitter reads the map when that
+	// tile next scrolls in, so the change is picked up then for free.
+	if (!loadedValid) return;
+	if (c < loadedC0 || c >= loadedC0 + BUF_COLS) return;
+	if (r < loadedR0 || r >= loadedR0 + BUF_ROWS) return;
+	tileBlitBegin();
+	blitMapTile(map, tileSheet, playfield, c, r);
 }
 
 void updateTileSeams(int oldTileX, int oldTileY, int newTileX, int newTileY,
@@ -90,6 +112,9 @@ void updateTileSeams(int oldTileX, int oldTileY, int newTileX, int newTileY,
 			for (int c = c0; c < c0 + BUF_COLS; c++)
 				blitMapTile(map, tileSheet, playfield, c, r);
 	}
+
+	loadedC0 = c0;
+	loadedR0 = r0;
 }
 
 USHORT* buildCopperList(USHORT* copList, int camX, int camY, const UBYTE* playfield, const UBYTE* hud,
@@ -168,6 +193,14 @@ USHORT* buildCopperList(USHORT* copList, int camX, int camY, const UBYTE* playfi
 	}
 	copPtr = copSetPlanes(0, copPtr, hudPlanes, HUD_BITPLANES);
 
+	// The panel's own eight colours. Three planes read registers 0-7, which the playfield spends
+	// on greys; swapping them here costs seven copper moves and gives the panel brass, red and
+	// green without taking a single entry from the playfield. Colour 0 is shared and left alone,
+	// and the panel's top two rows are blank, so these land while nothing visible uses them. The
+	// list sets all 32 again at the top of the next frame.
+	for (int i = 1; i < (1 << HUD_BITPLANES); i++)
+		copPtr = copSetColor(copPtr, i, hudPalette[i]);
+
 	// End copper list
 	*copPtr++ = 0xffff;
 	*copPtr++ = 0xfffe;
@@ -175,109 +208,193 @@ USHORT* buildCopperList(USHORT* copList, int camX, int camY, const UBYTE* playfi
 	return copPtr;
 }
 
-#define HUD_LINE_BYTES ((SCREEN_W / 8) * HUD_BITPLANES)
+// --- the HUD panel ---------------------------------------------------------------------------
+//
+// 320x48, three planes, below the copper split. Everything on it is drawn in whole bytes: every
+// field starts on an 8 pixel boundary and is a whole number of characters wide, so a glyph row
+// is one byte per plane and drawing a field also paints its background. That makes a redraw cheap
+// enough to do the frame a value changes rather than on a timer -- a 26 character message is
+// about 600 byte writes -- and it removes the separate clear pass the old per-pixel text needed.
 
-// drawTextPlanar only touches the pixels a glyph sets, so a shorter number would leave the tail
-// of the last one behind. Anything redrawn every frame gets its box cleared first.
-static void clearHudBox(UBYTE* hudBuffer, int x, int y, int w, int h) {
-	for (int row = y; row < y + h; row++) {
-		UBYTE* linePtr = hudBuffer + row * HUD_LINE_BYTES;
-		for (int px = x; px < x + w; px++) {
-			const int   byteOff = px >> 3;
-			const UBYTE mask    = (UBYTE)(1 << (7 - (px & 7)));
+#define HUD_PLANE_BYTES (SCREEN_W / 8)
+#define HUD_LINE_BYTES  (HUD_PLANE_BYTES * HUD_BITPLANES)
+
+enum {
+	HUDC_BG = 0,        // shared with the playfield's colour 0, so the split cannot show
+	HUDC_PANEL,         // empty bar cells
+	HUDC_EDGE_DARK,
+	HUDC_EDGE,          // labels and the light border
+	HUDC_BRASS,
+	HUDC_DANGER,
+	HUDC_HEALTH,
+	HUDC_TEXT,
+};
+
+const UWORD hudPalette[1 << HUD_BITPLANES] = {
+	0x0112,             // 0  = gamePalette[0]
+	0x0334,             // 1  empty cell
+	0x0445,             // 2  dark edge, instrument labels
+	0x0889,             // 3  light edge, labels
+	0x0ba3,             // 4  brass
+	0x0c33,             // 5  danger red
+	0x06a4,             // 6  stamina green
+	0x0eee,             // 7  text
+};
+
+// Field positions: x in bytes (8 pixel columns), y in pixels. Byte 0 and byte 39 carry the side
+// borders, so text lives in bytes 1..38.
+#define HUD_ROW_A        8
+#define HUD_ROW_B       20
+#define HUD_ROW_C       34
+
+#define HUD_CLASS_X      1      // row A
+#define HUD_NODES_X     15      // row A, "NODES n/n"
+#define HUD_BRASS_X     29      // row A, "BRASS nnnn"
+#define HUD_BAR_X        1      // row B, one byte per stamina cell
+#define HUD_MSG_X       12      // row B
+#define HUD_MSG_CHARS   26
+#define HUD_LEVEL_X      1      // row C, "LEVEL nn"
+#define HUD_PROF_X      14      // row C, "LINE nnnn DRW nnn BOBS nn"
+
+static_assert(HUD_MSG_X + HUD_MSG_CHARS <= HUD_PLANE_BYTES - 1, "HUD message runs into the border");
+static_assert(HUD_BAR_X + PLAYER_STAMINA_MAX < HUD_MSG_X, "HUD stamina bar runs into the message");
+
+static void hudText(UBYTE* hud, int xb, int y, const char* s, int color) {
+	for (; *s; s++, xb++) {
+		const UBYTE* g = fontGlyph(*s);
+		UBYTE* line = hud + y * HUD_LINE_BYTES + xb;
+		for (int row = 0; row < 8; row++, line += HUD_LINE_BYTES) {
+			const UBYTE bits = g[row];
 			for (int p = 0; p < HUD_BITPLANES; p++)
-				linePtr[p * (SCREEN_W / 8) + byteOff] &= (UBYTE)~mask;
+				line[p * HUD_PLANE_BYTES] = ((color >> p) & 1) ? bits : 0;
 		}
 	}
 }
 
+// Decimal by repeated subtraction. The 68000 has no 32-bit divide, so `% 10` is a library call per
+// digit; this is a handful of subtractions. value must already fit in digits.
 static void formatNumber(char* out, int value, int digits) {
-	for (int i = digits - 1; i >= 0; i--) {
-		out[i] = (char)('0' + (value % 10));
-		value /= 10;
+	static const short pow10[] = { 1, 10, 100, 1000, 10000 };
+	for (int i = 0; i < digits; i++) {
+		const int p = pow10[digits - 1 - i];
+		char c = '0';
+		while (value >= p) { value -= p; c++; }
+		out[i] = c;
 	}
 	out[digits] = 0;
 }
 
+static int clampTo(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
+
+// What is on the panel now, so hudUpdate redraws a field only when it has changed. -1 forces a draw.
+static int         shownHealth, shownMax, shownBrass, shownNodes, shownNodesTotal, shownLevel;
+static const char* shownMessage;
+static bool        shownAnyMessage;
+
 void initHUD(UBYTE* hudBuffer) {
 	memclr(hudBuffer, HUD_BYTES);
 
-	// 1. Metallic top border
-	for (int y = 0; y < 3; y++) {
+	// Rows 0-1 stay blank: the copper changes colours 1-7 during the first line of the panel.
+	// Then a light rule over a dark one, and dark sides down to the bottom.
+	for (int b = 0; b < HUD_PLANE_BYTES; b++) {
+		UBYTE* row2 = hudBuffer + 2 * HUD_LINE_BYTES + b;
+		UBYTE* row3 = hudBuffer + 3 * HUD_LINE_BYTES + b;
+		for (int p = 0; p < HUD_BITPLANES; p++) {
+			row2[p * HUD_PLANE_BYTES] = ((HUDC_EDGE      >> p) & 1) ? 0xff : 0x00;
+			row3[p * HUD_PLANE_BYTES] = ((HUDC_EDGE_DARK >> p) & 1) ? 0xff : 0x00;
+		}
+	}
+	for (int y = 4; y < HUD_H; y++) {
 		UBYTE* row = hudBuffer + y * HUD_LINE_BYTES;
-		for (int b = 0; b < (SCREEN_W / 8); b++) {
-			row[0 * (SCREEN_W / 8) + b] = 0xff;
-			row[1 * (SCREEN_W / 8) + b] = (y < 2) ? 0xff : 0x00;
-			row[2 * (SCREEN_W / 8) + b] = (y == 0) ? 0xff : 0x00;
+		for (int p = 0; p < HUD_BITPLANES; p++) {
+			if (!((HUDC_EDGE_DARK >> p) & 1)) continue;
+			row[p * HUD_PLANE_BYTES + 0]                   |= 0x80;
+			row[p * HUD_PLANE_BYTES + HUD_PLANE_BYTES - 1] |= 0x01;
 		}
 	}
 
-	// 2. Side borders
-	for (int y = 3; y < HUD_H; y++) {
-		UBYTE* row = hudBuffer + y * HUD_LINE_BYTES;
-		row[0]  |= 0x80;
-		row[39] |= 0x01;
-	}
+	// Fixed text. One class until M7.
+	hudText(hudBuffer, HUD_CLASS_X,     HUD_ROW_A, "MILL-HAND", HUDC_BRASS);
+	hudText(hudBuffer, HUD_NODES_X,     HUD_ROW_A, "NODES", HUDC_EDGE);
+	hudText(hudBuffer, HUD_BRASS_X,     HUD_ROW_A, "BRASS", HUDC_EDGE);
+	hudText(hudBuffer, HUD_LEVEL_X,     HUD_ROW_C, "LEVEL", HUDC_EDGE);
 
-	// 3. Fixed text. Eight pixels per character and drawTextPlanar clips nothing, so an n
-	// character field has to start at or before 320 - 8n, and no row may start past y = 40.
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8,  8, "CHORLEY APOCALYPSE", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 168,  8, "M4: FOE", 5);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 232,  8, "GROUND:", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 20, "HEALTH:", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES,   8, 32, "T:STRESS ESC:EXIT", 6);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 152, 20, "FOE:", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 20, "BOBS:", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 208, 32, "LINE:", 7);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 152, 32, "DRW:", 7);
+	// The profiler readout. Dimmer than the game's own fields, because it is instrumentation.
+	hudText(hudBuffer, HUD_PROF_X,      HUD_ROW_C, "LINE", HUDC_EDGE_DARK);
+	hudText(hudBuffer, HUD_PROF_X + 10, HUD_ROW_C, "DRW",  HUDC_EDGE_DARK);
+	hudText(hudBuffer, HUD_PROF_X + 18, HUD_ROW_C, "BOBS", HUDC_EDGE_DARK);
+
+	shownHealth = shownMax = shownBrass = shownNodes = shownNodesTotal = shownLevel = -1;
+	shownMessage    = 0;
+	shownAnyMessage = true;     // force the first draw to blank the message field
 }
 
-void hudSetCounters(UBYTE* hudBuffer, int bobs, int rasterLine, UBYTE ground,
-                    int health, int enemies, int drawLine) {
+void hudUpdate(UBYTE* hudBuffer, int health, int maxHealth, int brass, int nodesOn, int nodesTotal,
+               int level, const char* message) {
 	char digits[6];
 
-	if (bobs > 99) bobs = 99;
-	clearHudBox(hudBuffer, 248, 20, 24, 8);
-	formatNumber(digits, bobs, 2);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 248, 20, digits, 7);
+	if (health != shownHealth || maxHealth != shownMax) {
+		shownHealth = health;
+		shownMax    = maxHealth;
+		// One byte per cell: seven pixels lit and a one pixel gap. Cells past the class's Stamina
+		// are not drawn at all, so the Weaver's bar is visibly short rather than mostly empty.
+		// Red at two or below, which is when a player needs to be told without reading it.
+		const int fill = (health <= 2) ? HUDC_DANGER : HUDC_HEALTH;
+		for (int i = 0; i < PLAYER_STAMINA_MAX; i++) {
+			const int c = (i >= maxHealth) ? HUDC_BG : ((i < health) ? fill : HUDC_PANEL);
+			UBYTE* line = hudBuffer + HUD_ROW_B * HUD_LINE_BYTES + HUD_BAR_X + i;
+			for (int row = 0; row < 7; row++, line += HUD_LINE_BYTES)
+				for (int p = 0; p < HUD_BITPLANES; p++)
+					line[p * HUD_PLANE_BYTES] = ((c >> p) & 1) ? 0xfe : 0x00;
+		}
+	}
+
+	if (brass != shownBrass) {
+		shownBrass = brass;
+		formatNumber(digits, clampTo(brass, 0, 9999), 4);
+		hudText(hudBuffer, HUD_BRASS_X + 6, HUD_ROW_A, digits, HUDC_BRASS);
+	}
+
+	if (nodesOn != shownNodes || nodesTotal != shownNodesTotal) {
+		shownNodes      = nodesOn;
+		shownNodesTotal = nodesTotal;
+		char n[4] = { (char)('0' + clampTo(nodesOn, 0, 9)), '/', (char)('0' + clampTo(nodesTotal, 0, 9)), 0 };
+		hudText(hudBuffer, HUD_NODES_X + 6, HUD_ROW_A, n,
+		        (nodesOn >= nodesTotal) ? HUDC_HEALTH : HUDC_TEXT);
+	}
+
+	if (level != shownLevel) {
+		shownLevel = level;
+		formatNumber(digits, clampTo(level, 0, 99), 2);
+		hudText(hudBuffer, HUD_LEVEL_X + 6, HUD_ROW_C, digits, HUDC_TEXT);
+	}
+
+	// Messages are static strings, so the pointer is the identity: the same message repeated by
+	// standing on the sealed exit costs nothing after the first frame.
+	if (message != shownMessage || (!message && shownAnyMessage)) {
+		shownMessage    = message;
+		shownAnyMessage = (message != 0);
+		char line[HUD_MSG_CHARS + 1];
+		int  i = 0;
+		if (message) for (; message[i] && i < HUD_MSG_CHARS; i++) line[i] = message[i];
+		for (; i < HUD_MSG_CHARS; i++) line[i] = ' ';
+		line[HUD_MSG_CHARS] = 0;
+		hudText(hudBuffer, HUD_MSG_X, HUD_ROW_B, line, HUDC_TEXT);
+	}
+}
+
+void hudSetProfile(UBYTE* hudBuffer, int bobs, int rasterLine, int drawLine) {
+	char digits[6];
+
+	// How far down the frame the work got. Past 312 is a dropped frame.
+	formatNumber(digits, clampTo(rasterLine, 0, 9999), 4);
+	hudText(hudBuffer, HUD_PROF_X + 5, HUD_ROW_C, digits, HUDC_EDGE);
 
 	// The line bob drawing began on. Everything above it on screen was painted by the raster
 	// while the bobs were erased, so this number is literally how much of the screen flickers.
-	if (drawLine > 999) drawLine = 999;
-	clearHudBox(hudBuffer, 184, 32, 24, 8);
-	formatNumber(digits, drawLine, 3);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 184, 32, digits, 7);
+	formatNumber(digits, clampTo(drawLine, 0, 999), 3);
+	hudText(hudBuffer, HUD_PROF_X + 14, HUD_ROW_C, digits, HUDC_EDGE);
 
-	if (rasterLine > 9999) rasterLine = 9999;
-	clearHudBox(hudBuffer, 248, 32, 40, 8);
-	formatNumber(digits, rasterLine, 4);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 248, 32, digits, 7);
-
-	// Health as a bar of blocks rather than a number: at seven units you read a bar instantly
-	// and have to think about a digit. Drawn in the danger colour once it is down to two.
-	{
-		char bar[PLAYER_STAMINA_MAX + 1];
-		int  h = health;
-		if (h < 0) h = 0; else if (h > PLAYER_STAMINA_MAX) h = PLAYER_STAMINA_MAX;
-		for (int i = 0; i < PLAYER_STAMINA_MAX; i++) bar[i] = (i < h) ? '#' : '.';
-		bar[PLAYER_STAMINA_MAX] = 0;
-		clearHudBox(hudBuffer, 64, 20, PLAYER_STAMINA_MAX * 8, 8);
-		drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 64, 20, bar, (h <= 2) ? 5 : 3);
-	}
-
-	if (enemies > 9) enemies = 9;
-	clearHudBox(hudBuffer, 184, 20, 8, 8);
-	formatNumber(digits, enemies, 1);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 184, 20, digits, 7);
-
-	// Solid / Water / Hazard / Trigger, each letter lit only where its bit is set.
-	char g[5];
-	g[0] = (ground & ATTR_SOLID)   ? 'S' : '-';
-	g[1] = (ground & ATTR_WATER)   ? 'W' : '-';
-	g[2] = (ground & ATTR_HAZARD)  ? 'H' : '-';
-	g[3] = (ground & ATTR_TRIGGER) ? 'T' : '-';
-	g[4] = 0;
-	clearHudBox(hudBuffer, 288, 8, 32, 8);
-	drawTextPlanar(hudBuffer, HUD_LINE_BYTES, HUD_BITPLANES, 288, 8, g,
-	               (ground & ATTR_HAZARD) ? 5 : 7);
+	formatNumber(digits, clampTo(bobs, 0, 99), 2);
+	hudText(hudBuffer, HUD_PROF_X + 23, HUD_ROW_C, digits, HUDC_EDGE);
 }

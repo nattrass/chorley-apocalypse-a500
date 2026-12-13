@@ -134,41 +134,10 @@ static void setTilePixel(UBYTE* tileSheet, int tileIdx, int x, int y, int colorI
 	}
 }
 
-void drawTextPlanar(UBYTE* buffer, int lineBytes, int numPlanes, int startX, int startY, const char* text, int color) {
-	int cx = startX;
-	int cy = startY;
-
-	while (*text) {
-		char c = *text++;
-		if (c == '\n') {
-			cx = startX;
-			cy += 8;
-			continue;
-		}
-		if (c >= 'a' && c <= 'z') c = c - 'a' + 'A';
-		if (c < 32 || c > 90) c = ' ';
-
-		const UBYTE* glyph = font8x8[c - 32];
-		for (int row = 0; row < 8; row++) {
-			UBYTE bits = glyph[row];
-			UBYTE* linePtr = buffer + (cy + row) * lineBytes;
-			for (int col = 0; col < 8; col++) {
-				if (bits & (0x80 >> col)) {
-					int px = cx + col;
-					int byteOff = px >> 3;
-					UBYTE mask = 1 << (7 - (px & 7));
-					for (int p = 0; p < numPlanes; p++) {
-						UBYTE* pByte = linePtr + (p * (lineBytes / numPlanes)) + byteOff;
-						if ((color >> p) & 1)
-							*pByte |= mask;
-						else
-							*pByte &= ~mask;
-					}
-				}
-			}
-		}
-		cx += 8;
-	}
+const UBYTE* fontGlyph(char c) {
+	if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
+	if (c < 32 || c > 90) c = ' ';
+	return font8x8[c - 32];
 }
 
 static void drawDigit3x5(UBYTE* tileSheet, int tileIdx, int digit, int ox, int oy, int color) {
@@ -186,11 +155,16 @@ static void drawDigit3x5(UBYTE* tileSheet, int tileIdx, int digit, int ox, int o
 void generateTileSheet(UBYTE* tileSheet) {
 	memclr(tileSheet, TILESHEET_BYTES);
 
-	for (int t = 0; t < 32; t++) {
+	for (int t = 0; t < TILE_COUNT_USED; t++) {
 		// 1. Fill base texture according to tile type
 		for (int y = 0; y < 16; y++) {
 			for (int x = 0; x < 16; x++) {
 				int c = 1; // default dark slate
+
+				// Distance from the tile centre in half pixels, for the round objects. The centre
+				// of a 16 pixel tile falls between pixels 7 and 8, so doubled it is a whole 15.
+				const int hx = 2 * x - 15, hy = 2 * y - 15;
+				const int hd2 = hx * hx + hy * hy;
 
 				switch (t) {
 				case 0: // Cobblestone 1 (Flat Iron street)
@@ -335,11 +309,55 @@ void generateTileSheet(UBYTE* tileSheet) {
 						else c = 6;
 					}
 					break;
+
+				// --- objects: no badge, no border, see TILE_FIRST_OBJECT ------------------------
+
+				case TILE_GATE_SHUT: // An iron portcullis: rust bars, two crossbars, brass rivets
+					c = 0;
+					if ((x & 3) == 1)      c = 13;
+					else if ((x & 3) == 2) c = 12;
+					if (y == 2 || y == 12)      c = ((x & 3) == 1) ? 22 : 13;
+					else if (y == 3 || y == 13) c = 12;
+					break;
+				case TILE_GATE_OPEN: // Flagstones with the slot the gate dropped into
+					c = (x % 8 == 0) ? 2 : (((x + y) & 1) ? 4 : 5);
+					if (y == 7)      c = 0;
+					else if (y == 8) c = 1;
+					break;
+				case TILE_EXIT_SEALED: // A brass-ringed hatch, dark, barred in red
+					if (hd2 > 196)      c = 2;
+					else if (hd2 > 120) c = 20;
+					else c = (x == y || x + y == 15) ? 28 : 1;
+					break;
+				case TILE_EXIT_OPEN: // The same hatch, lit in signal cyan -- it means "go here"
+					if (hd2 > 196)      c = 2;
+					else if (hd2 > 120) c = 22;
+					else if (hd2 > 70)  c = 24;
+					else if (hd2 > 30)  c = 25;
+					else                c = 31;
+					break;
+				case TILE_BRASS: // A brass fitting with a square bore and a gold glint
+					c = 2;
+					if (hd2 <= 144) c = (hd2 > 90 && hx + hy < 0) ? 23 : 21;
+					if (hd2 > 90 && hd2 <= 144 && hx + hy > 0) c = 20;
+					if (hx >= -3 && hx <= 3 && hy >= -3 && hy <= 3) c = 1;
+					if (x == 5 && y == 4) c = 29;
+					break;
+				case TILE_CAKE: // A Chorley cake on a plate: flat pastry, glazed rim, currants
+					c = 2;
+					if (hd2 <= 196) c = 6;
+					if (hd2 <= 120) c = (hd2 > 80 && hx + hy < 0) ? 11 : 13;
+					if (hd2 <= 80 && ((x * 7 + y * 5) & 7) == 0) c = 8;
+					break;
 				}
 
 				setTilePixel(tileSheet, t, x, y, c);
 			}
 		}
+
+		// Objects end here: the badge and border are for reading terrain off the screen, and on
+		// an object they would break up a gate that spans three tiles and hide a pickup's shape.
+		if (t >= TILE_FIRST_OBJECT) continue;
 
 		// 2. Distinct 1-pixel tile border (light top/left, dark bottom/right)
 		// so wrap, seam, and alignment boundaries are unmistakable on screen

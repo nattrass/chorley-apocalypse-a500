@@ -72,12 +72,13 @@ void entitiesInit(int startWorldX, int startWorldY);
 // layer: solid stops the player and kills bullets, everything else is reported, not enforced.
 void entitiesUpdate(const PlayerInput* in, const UBYTE* attrs, short frame);
 
-// The attribute bits under the player's collision box, for the HUD.
-UBYTE playerGroundAttrs(const UBYTE* attrs);
-
 // Health in hits, out of PLAYER_STAMINA. playerAlive() is false through the death pause.
 UBYTE playerHealth();
 bool  playerAlive();
+
+// Restore up to this many hits, capped at the class Stamina. Returns false, changing nothing, if
+// the player is dead or already full -- which is how a cake knows to stay on the floor.
+bool playerHeal(int units);
 
 // Put a bullet in the shared pool. wx, wy are the shooter's bob top-left in world pixels.
 // Returns false if the pool is full, in which case the shot is simply lost.

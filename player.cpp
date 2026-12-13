@@ -89,11 +89,12 @@ void entitiesInit(int startWorldX, int startWorldY) {
 }
 
 
-// Does the player's box overlap solid ground at this world position?
+// Does the player's box overlap anything a walker cannot cross -- a wall, a shut gate, the deep
+// canal -- at this world position?
 static bool playerSolidAt(const UBYTE* attrs, int fpX, int fpY) {
 	const int x = (fpX >> FP_SHIFT) + PLAYER_BOX_X;
 	const int y = (fpY >> FP_SHIFT) + PLAYER_BOX_Y;
-	return (attrAtBox(attrs, x, y, PLAYER_BOX_W, PLAYER_BOX_H) & ATTR_SOLID) != 0;
+	return (attrAtBox(attrs, x, y, PLAYER_BOX_W, PLAYER_BOX_H) & ATTR_BLOCKS_WALK) != 0;
 }
 
 // May the player move to this position?
@@ -330,10 +331,12 @@ bool entitiesStressOn()     { return stressOn; }
 UBYTE playerHealth()  { return player.health; }
 bool  playerAlive()   { return player.deathTimer == 0; }
 
-UBYTE playerGroundAttrs(const UBYTE* attrs) {
-	return attrAtBox(attrs, (player.x >> FP_SHIFT) + PLAYER_BOX_X,
-	                        (player.y >> FP_SHIFT) + PLAYER_BOX_Y,
-	                        PLAYER_BOX_W, PLAYER_BOX_H);
+bool playerHeal(int units) {
+	if (player.deathTimer || player.health >= PLAYER_STAMINA) return false;
+	int h = player.health + units;
+	if (h > PLAYER_STAMINA) h = PLAYER_STAMINA;
+	player.health = (UBYTE)h;
+	return true;
 }
 
 int playerX() { return player.x >> FP_SHIFT; }

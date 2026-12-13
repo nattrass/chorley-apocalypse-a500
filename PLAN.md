@@ -235,54 +235,60 @@ A1200 is not a scope lever, it is a different project.
 
 ## Current position
 
-**M4 is done: the gameplay loop exists.** You walk into a room, Scrappers and Cogsmen notice you
-and close, they shoot, you shoot back, and they die. Verified on the A500 config — a Scrapper took
-two hits and went down, and the player's health bar comes off under enemy fire.
+**M5 is built and needs its A500 run.** It compiles clean and the level logic was checked
+on the host against the real generated map, but nobody has played it under WinUAE yet. Until that
+run, M5 is not done.
 
 What landed:
 
-- **Enemy pool and streaming.** Spawns are generated from the map on a coarse grid, wake when they
-  come near the screen and are returned to the pool once well clear of it. Spawns that find no free
-  slot stay asleep and are retried, so the pool size is a hard cap on frame cost.
-- **State machine:** idle → chase → shoot → die, plus a wind-down state only the Cogsman uses.
-  "Winds down and restarts" is that type's whole character and costs one timer.
-- **Damage both ways, off one bullet pool.** Bullets carry an owner bit, so a Scrapper's shot
-  passes through the Cogsman beside it and the player's shots ignore the player. Health is in hits,
-  the Mill-Hand's Stamina of 7 from DESIGN.md section 5.
-- **Hazards now bite.** M3 made water and hazard visible; standing in them now costs a unit on a
-  timer, which closes that loop.
-- Death is a four-frame animation shared between both types, and the player respawns after a pause.
-  Lives and continues are M7.
+- **Objects are tiles.** Nodes, gates, the exit, Brass and Chorley cakes are all map tiles, so
+  none of them costs any per-frame time. `levelSetTile` is the one way to change the map: tile
+  layer, attribute layer and, if it is loaded, the playfield. See DESIGN.md "Level structure".
+- **A level with a route.** The deep canal channel and a new wall south of the mill are the
+  barriers, and the bridges and wall openings are gated. Node 1 (market) opens the west bridge,
+  node 2 (mill, north-east quarter) opens the moor wall, and node 3 (mast) opens the road home to
+  the exit by the railway. The level restarts on clear, with the level number counting up.
+- **Brass and cakes.** Brass is 10 a pickup, enemies drop it, and it is kept across levels. A cake
+  restores 3 Stamina and stays put at full health.
+- **The HUD is a panel.** It shows class, nodes, Brass, a Stamina bar that goes red at two, a
+  message line and the level number. Colours 1-7 are swapped at the copper split, so the panel has
+  brass, red and green. The profiler readout (`LINE`, `DRW`, `BOBS`) is still there, dimmed. The
+  `SWHT` ground readout and the `FOE` count are gone.
+- **Killed enemies stay dead.** Before this, a kill re-armed its spawn, which woke again the next
+  frame, so rooms could never be cleared.
 
-**Two numbers were forced by measurement, not chosen.**
+The host check, a 4-connected flood fill of the generated map, showed:
 
-- **`MAX_ENEMIES` is 3.** At four, a running fight measured 362 raster lines against a 296 budget
-  and hitched on every tile seam; at three it measures 298 and fits. The pool size *is* the budget
-  — capping the draw instead would mean enemies shooting you while invisible.
-- **Bullet speed 9, fire interval 8, life 40.** At the old speed 6 / interval 4 the screen held
-  thirteen bullets, a sideways stream put them all in one sprite row band, and the frame hit 632
-  lines. The new values hold four or five on screen. Bullets also moved from two sprite channels
-  to four, which cost three palette entries (26, 27, 30) rather than six, because the bullet art
-  uses only colours 2 and 3 of each triple — that handed back the pickup gold an earlier version
-  had taken.
+| State | Node 1 | Node 2 | Node 3 | Exit |
+| --- | :-: | :-: | :-: | :-: |
+| Start | reachable | — | — | reachable, sealed |
+| Node 1 on | reachable | reachable | — | sealed |
+| Node 2 on | reachable | reachable | reachable | sealed |
+| Node 3 on | | | | open |
 
-**It is still marginal.** A heavy fight while scrolling peaks around 334 lines against 296, so the
-worst frame in sixteen can still drop. That is the M2 budget asserting itself, and it is the thing
-to watch for the rest of the project.
+All 18 pickups were placed and reachable once the level was open. Touching the open exit cleared
+the level, and the restart fired after the 150-frame pause.
 
-**Next action: M5 — level structure and HUD.** Nodes, switches, gates, the level exit, Brass and
-Chorley cake pickups, and a real HUD panel in the copper split. `ATTR_TRIGGER` already exists and
-already reads on the HUD, so the node work has something to build on.
+**Next action: play M5 on the A500 config.** Check:
 
-Carry into it:
+1. **The route plays as the table says:** node 1 is by the arch north of the start, the west
+   bridge opens, and the mill's pipe gaps are passable for a 12-pixel box.
+2. **A gate opening while it is on screen** appears at once and leaves no stale tile behind.
+3. **The HUD:** no colour flash at the split, the bar colours are right, and messages clear.
+4. **`LINE` while collecting and opening gates.** Those frames add a few tile blits and a HUD
+   redraw on top of a frame that already peaks around 334.
+5. **The level restart.** It is visibly redrawn rather than faded, which is expected, but it must
+   not leave stale bobs behind or crash.
 
-1. **Three enemies on screen is the ceiling.** World designs and M6's four maps have to be built
-   against that, not against the twenty the plan originally assumed.
-2. **Enemies stop at range and never reposition.** They close to about five tiles, stand, and
-   shoot. It works, but it makes fights static and it is the first thing to look at when the M6
+Then M6. Carry into it:
+
+1. **Three enemies on screen is the ceiling.** The world designs have to be built against that.
+2. **Enemies stop at range and never reposition.** That is the first thing to look at when M6's
    "is it fun?" gate asks the question.
-3. **Pickups will want the sprite channels bullets are using.** There are eight, four are spent,
-   and every pair costs palette.
+3. **The level table is code.** `level.cpp` holds one hand-written level over the procedural map.
+   M6's four Flat Iron maps want real map data. When it arrives, the table and `levelStart` stay,
+   and only the terrain source changes.
+4. **Level transitions are raw.** A fade belongs with M6's title screen work.
 
 Left on the table from M2, unchanged: deferring the seam's second blit (~28 lines, against breaking
 a verified invariant), and putting the player on sprites (four channels, worth doing when the class

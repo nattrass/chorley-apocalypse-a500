@@ -63,9 +63,8 @@ void enemiesUpdate(const UBYTE* attrs, int camX, int camY, int playerWX, int pla
 int enemiesDraw(const RenderCtx* ctx, const UBYTE* enemySheet);
 
 // Damage the first live enemy whose body overlaps this box. Returns true if one was hit, which
-// is the caller's cue to consume the bullet.
+// is the caller's cue to consume the bullet. A kill drops Brass and spends the enemy's spawn for
+// the rest of the level.
 bool enemiesHit(int wx, int wy, int w, int h, int damage);
-
-int enemiesLiveCount(void);
 
 #endif // CHORLEY_ENEMY_H

@@ -41,17 +41,23 @@ void generateMap(UBYTE* map) {
 	map[6 * MAP_W + 26] = 26; map[6 * MAP_W + 27] = 27;
 	map[7 * MAP_W + 26] = 4;  map[7 * MAP_W + 27] = 4;
 	map[8 * MAP_W + 26] = 5;  map[8 * MAP_W + 27] = 5;
-	map[10 * MAP_W + 26] = 30; // Inactive node switch
+	// Nodes, gates, the exit and pickups are not terrain: levelStart() places them over this.
 
 	// 3. Zone 2: Leeds & Liverpool Canal (Rows 42..54 across width)
+	//
+	// The canal is the level's first barrier. Its margins are shallow -- a hazard you can step into
+	// -- and the channel down the middle is deep, which stops a walker and lets a bullet through.
+	// So the only way across on foot is a bridge, and every bridge has a gate.
 	for (int y = 42; y <= 54; y++) {
 		for (int x = 2; x < MAP_W - 2; x++) {
 			if (y == 42 || y == 54) {
 				map[y * MAP_W + x] = 5; // Stone canal wall / towpath edge
 			} else if (y == 43 || y == 53) {
 				map[y * MAP_W + x] = 12; // Towpath grass
+			} else if (y == 44 || y == 52) {
+				map[y * MAP_W + x] = 10; // Shallow margin
 			} else {
-				map[y * MAP_W + x] = ((x + y) % 3 == 0) ? 10 : 11; // Canal water
+				map[y * MAP_W + x] = TILE_DEEP_WATER; // The channel
 			}
 		}
 	}
@@ -113,15 +119,23 @@ void generateMap(UBYTE* map) {
 	// Mill doors and entrances
 	map[58 * MAP_W + 20] = 6; map[58 * MAP_W + 21] = 6; // North entrance
 	map[92 * MAP_W + 36] = 6; map[92 * MAP_W + 37] = 6; // South exit
-	map[72 * MAP_W + 50] = 31; // Active node beacon inside mill!
 
 	// 5. Zone 4: Vertical Railway Corridor (Cols 76..86, Rows 4..124)
+	// The railway bridge over the canal is down, so the line stops at the water on both sides
+	// rather than being a fourth, ungated crossing.
 	for (int y = 4; y < 124; y++) {
+		if (y >= 42 && y <= 54) continue;
 		for (int x = 76; x <= 86; x++) {
 			map[y * MAP_W + x] = 23; // Ballast gravel
 		}
 		map[y * MAP_W + 79] = 25; // Track 1
 		map[y * MAP_W + 83] = 25; // Track 2
+	}
+
+	// The second barrier: a wall right across the map between the mill and the moor, railway
+	// included. Its openings are gates, placed by the level.
+	for (int x = 2; x < MAP_W - 2; x++) {
+		map[94 * MAP_W + x] = 2;
 	}
 
 	// 6. Zone 5: Moor & Winter Hill Approach (Rows 95..124, Cols 4..124)
@@ -135,7 +149,9 @@ void generateMap(UBYTE* map) {
 			} else if (noise < 6) {
 				map[y * MAP_W + x] = 13; // Dark bog mud
 			} else {
-				map[y * MAP_W + x] = 11; // Standing bog water pool
+				// Shallow, not the deep tile: this noise lines its values up along diagonals,
+				// and as walls they would cut the moor into strips nobody could cross.
+				map[y * MAP_W + x] = 10; // Standing bog water pool
 			}
 		}
 	}
@@ -151,7 +167,6 @@ void generateMap(UBYTE* map) {
 	map[105 * MAP_W + 118] = 4;
 	map[118 * MAP_W + 95] = 4;
 	map[118 * MAP_W + 118] = 4;
-	map[111 * MAP_W + 106] = 31; // Master broadcast node beacon!
 }
 
 // --- collision layer --------------------------------------------------------------------------
@@ -179,7 +194,7 @@ static const UBYTE tileAttrs[TILE_COUNT_USED] = {
 	ATTR_SOLID,                   //  8 Market Stall Wood Planking
 	ATTR_SOLID,                   //  9 Dark Weathered Wood
 	ATTR_WATER | ATTR_HAZARD,     // 10 Canal Water 1
-	ATTR_WATER | ATTR_HAZARD,     // 11 Deep Canal Water
+	ATTR_WATER | ATTR_HAZARD | ATTR_LOW, // 11 Deep Canal Water -- cannot be waded, can be shot over
 	0,                            // 12 Towpath Grass
 	0,                            // 13 Moor Mud / Bog
 	ATTR_HAZARD,                  // 14 Hazard Stripes -- paint on the ground
@@ -198,13 +213,22 @@ static const UBYTE tileAttrs[TILE_COUNT_USED] = {
 	ATTR_SOLID,                   // 27 Stone Arch Right
 	0,                            // 28 Winter Hill Cyan Broadcast Circuit
 	0,                            // 29 Winter Hill Magenta Broadcast Signal
-	ATTR_TRIGGER,                 // 30 Inactive Node
-	ATTR_TRIGGER,                 // 31 Active Node
+	// Objects. Only a node that is off is a trigger: a node that is on has done its job, and
+	// standing on it again should do nothing.
+	ATTR_TRIGGER,                 // 30 Node, off
+	0,                            // 31 Node, on
+	ATTR_SOLID,                   // 32 Gate, shut
+	0,                            // 33 Gate, open -- the slot it dropped into
+	ATTR_EXIT,                    // 34 Exit, sealed -- touching it says why it will not open
+	ATTR_EXIT,                    // 35 Exit, open
+	ATTR_PICKUP,                  // 36 Brass
+	ATTR_PICKUP,                  // 37 Chorley cake
 };
 
+UBYTE tileAttr(UBYTE t) {
+	return (t < TILE_COUNT_USED) ? tileAttrs[t] : 0;
+}
+
 void generateMapAttrs(const UBYTE* map, UBYTE* attrs) {
-	for (int i = 0; i < MAP_W * MAP_H; i++) {
-		const UBYTE t = map[i];
-		attrs[i] = (t < TILE_COUNT_USED) ? tileAttrs[t] : 0;
-	}
+	for (int i = 0; i < MAP_W * MAP_H; i++) attrs[i] = tileAttr(map[i]);
 }

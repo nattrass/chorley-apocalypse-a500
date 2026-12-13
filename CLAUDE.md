@@ -21,7 +21,9 @@ is modularised, a 50Hz four-way scrolling tilemap runs over a procedural 128x128
 eight-way movement, eight-way latched fire and a bullet pool draws and restores over it, and a
 tile attribute layer stops the player and their shots at walls. Bullets ride hardware sprites
 rather than the blitter. Scrappers and Cogsmen stream in from the map, chase, shoot and die, and
-damage runs in both directions. **The M2 gate was run and failed**: the frame budget is 296 raster lines
+damage runs in both directions. M5 is built but not yet confirmed on the A500 config: nodes open
+gates, the exit opens once every node is on, and Brass and Chorley cakes can be picked up. All of
+those are map tiles rather than bobs, and the HUD is now a real panel. **The M2 gate was run and failed**: the frame budget is 296 raster lines
 and 24 bobs cost 1,315, so the optimisation pass that followed got it to 961 and what a scrolling
 frame actually affords is four or five 32x32 bobs, not the twenty the design assumed. That number
 is the standing constraint on enemy counts — see DESIGN.md section 3.
@@ -104,7 +106,8 @@ through, so follow them rather than replacing them.
 | `main.cpp` | Allocation, init, the frame loop, exit |
 | `system.cpp` / `.h` | `TakeSystem`/`FreeSystem`, the VBR interrupt install, `WaitVbl`/`WaitLine`/`WaitBlt` |
 | `copper.h` | `copSetPlanes`/`copWaitY`/`copSetColor`/`screenScanDefault`, all `always_inline` |
-| `display.cpp` / `.h` | `blitTile`, the playfield window, `buildCopperList`, the HUD |
+| `display.cpp` / `.h` | `blitTile`, the playfield window and `playfieldPokeTile`, `buildCopperList`, the HUD panel |
+| `level.cpp` / `.h` | The level table (nodes, gates, exit, pickups), `levelSetTile`, touches, Brass, level clear |
 | `tiles.cpp` / `.h` | The 32-colour palette, the procedural tile sheet, `drawTextPlanar` |
 | `map.cpp` / `.h` | The procedural 128x128 Chorley map, the tile-to-attribute table, `getMapTile` / `getMapAttr` |
 | `bob.cpp` / `.h` | `bobDraw`/`bobRestore`, the shared per-frame draw list, and the procedural art primitives |
@@ -183,12 +186,17 @@ for that whole field.
 
 1. `WaitLine(0x10)` — sync above the display window
 2. `bobFrameBegin` — queues last frame's rects; **nothing is erased here**
-3. read input, `entitiesUpdate`, `enemiesUpdate`, `cameraFollow`
+3. read input, `entitiesUpdate`, `enemiesUpdate`, `levelTouch`, `cameraFollow`. Any map tile the
+   level changes here (a gate, a pickup) is blitted in now, before the bobs go down over it
 4. `spritesBuild` — bullets that get a sprite channel cost the blitter nothing
 5. `enemiesDraw` / `entitiesDraw` — each bob restores one queued rect, then draws
 6. `bobFrameEnd` — puts back whatever is still queued
 7. `updateTileSeams` for whatever the camera uncovered
 8. `buildCopperList` and hand it to `cop1lc`
+9. `hudUpdate` — redraws a HUD field only on the frame its value changes
+
+Between levels, `levelRestartDue()` runs ahead of step 1: it regenerates the map and refills the
+playfield, which takes several frames and is visible on screen.
 
 Two things in that order are not obvious and both were forced by measurement:
 
@@ -201,7 +209,7 @@ Two things in that order are not obvious and both were forced by measurement:
   is the one the camera has just uncovered, which the window's margin keeps off screen.
 
 Together those took the start of drawing from line 262 to 118 under load, and 120 to 68 when idle.
-The HUD's `DRW:` field is that number and `LINE:` is where the frame's work ends; **`DRW` is the
+The HUD's `DRW` field is that number and `LINE` is where the frame's work ends; **`DRW` is the
 flicker number** — everything above screen row `DRW - 44` was painted before its bobs were drawn.
 Getting `DRW` below 44 entirely needs double buffering, which is a chip RAM decision the budget
 cannot currently pay for at 5 bitplanes.
@@ -240,12 +248,26 @@ Two rules came out of the M2 gate and both are load-bearing:
   shares, and `blitTile` then writes only the two pointers — so any run of `blitTile` calls must be
   preceded by `tileBlitBegin()`, and anything else that blits in between invalidates it.
 
-Bullets do not use the blitter at all: `sprites.cpp` packs them onto sprite channels 6 and 7,
+Bullets do not use the blitter at all: `sprites.cpp` packs them onto sprite channels 4 to 7,
 chaining several down the screen per channel. Two bullets whose rows overlap need two channels, so
 what will not fit falls back to `bobDraw` — the fallback is what keeps the worst case bounded.
 
-The HUD occupies lines 252-255 and below via a copper split down to `HUD_BITPLANES` planes, drawn
-into its own buffer by `initHUD` and updated each frame by `hudSetCounters`.
+The HUD occupies display lines 252-299, below a copper split that drops to `HUD_BITPLANES` planes
+and loads the panel's own colours 1-7 (`hudPalette`), so the panel gets brass, red and green
+without taking any playfield palette entries. It has its own buffer. `initHUD` draws the fixed
+parts, `hudUpdate` redraws the game fields when they change, and `hudSetProfile` writes the
+`LINE`/`DRW`/`BOBS` profiler readout every 16 frames. All HUD text is byte-aligned, which makes
+every glyph row one byte write per plane.
+
+### The mutable map
+
+Level objects (nodes, gates, the exit and pickups) are tiles from `TILE_FIRST_OBJECT` upward, not
+bobs. They cost no frame time because the restore path already redraws them as background.
+**`levelSetTile` is the only thing that changes the map after generation.** It writes the tile
+layer and the attribute layer through `tileAttr()`, then calls `playfieldPokeTile`. That blits the
+tile into both buffer halves if the loaded window holds it, and otherwise leaves it for the seam
+blitter to pick up. The loaded window is tracked in `display.cpp`, not derived from the camera,
+because the camera moves before the seams catch up with it.
 
 ### Interrupt
 

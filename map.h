@@ -16,6 +16,11 @@ void generateMap(UBYTE* map);
 // levels arrive the table stays and the tile layer stops being procedural; nothing else changes.
 void generateMapAttrs(const UBYTE* map, UBYTE* attrs);
 
+// The attribute byte a tile index carries. The map changes after generation -- gates open,
+// pickups are taken -- and every change goes through this, so the table stays the only place
+// that says what a tile is.
+UBYTE tileAttr(UBYTE t);
+
 // Attributes of the tile at (tx, ty). Off the map reads as solid, so nothing can walk or shoot
 // its way out of the world even if the border tiles are ever changed.
 __attribute__((always_inline)) inline UBYTE getMapAttr(const UBYTE* attrs, int tx, int ty) {

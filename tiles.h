@@ -9,11 +9,13 @@
 // 32-color palette in OCS format (0x0RGB) according to DESIGN.md
 extern const UWORD gamePalette[32];
 
-// Generate 32 distinct procedural tiles (16x16, 5 bitplanes interleaved),
-// each visibly numbered 00..31 with high-contrast borders and unique textures.
+// Generate the procedural tiles (16x16, 5 bitplanes interleaved). Terrain tiles are numbered
+// with high-contrast borders so the map can be read off the screen; object tiles, from
+// TILE_FIRST_OBJECT up, are drawn plain so they read as the things they are.
 void generateTileSheet(UBYTE* tileSheet);
 
-// Draw string using built-in font into an interleaved planar bitmap
-void drawTextPlanar(UBYTE* buffer, int lineBytes, int numPlanes, int x, int y, const char* text, int color);
+// The 8x8 glyph for a character, one byte per row, most significant bit leftmost. Lower case
+// folds to upper; anything the font lacks comes back as a space.
+const UBYTE* fontGlyph(char c);
 
 #endif // CHORLEY_TILES_H

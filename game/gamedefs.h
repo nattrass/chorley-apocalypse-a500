@@ -22,8 +22,23 @@
 #define TILE_SIZE       16
 #define TILE_BYTES      (TILE_SIZE / 8 * TILE_SIZE * BITPLANES)   // 160, interleaved
 #define TILE_COUNT      256
-#define TILE_COUNT_USED 32                      // indices the placeholder art and the attr table define
+#define TILE_COUNT_USED 38                      // indices the placeholder art and the attr table define
 #define TILESHEET_BYTES (TILE_BYTES * TILE_COUNT)
+
+// Level objects are tiles, not bobs. A pickup, a node, a gate or the exit costs nothing per frame:
+// it is part of the background, so the restore path already redraws it for free, and changing one
+// is a map write plus one tile blit into each buffer half. Tiles from here up are objects -- they
+// draw without the debug badge and border, because a gate three tiles wide has to read as one gate.
+#define TILE_DEEP_WATER    11
+#define TILE_FIRST_OBJECT  30
+#define TILE_NODE_OFF      30
+#define TILE_NODE_ON       31
+#define TILE_GATE_SHUT     32
+#define TILE_GATE_OPEN     33
+#define TILE_EXIT_SEALED   34
+#define TILE_EXIT_OPEN     35
+#define TILE_BRASS         36
+#define TILE_CAKE          37
 
 // --- Playfield -----------------------------------------------------------------------------
 //
@@ -90,7 +105,25 @@ __attribute__((always_inline)) static inline int wrapMod(int v, int m) {
 #define ATTR_SOLID      (1 << 0)
 #define ATTR_WATER      (1 << 1)
 #define ATTR_HAZARD     (1 << 2)
-#define ATTR_TRIGGER    (1 << 3)
+#define ATTR_TRIGGER    (1 << 3)                // a node: walk onto it to switch it on
+#define ATTR_LOW        (1 << 4)                // stops walkers, not bullets: deep water
+#define ATTR_PICKUP     (1 << 5)                // Brass or a Chorley cake
+#define ATTR_EXIT       (1 << 6)                // the level exit, sealed or open
+
+// What stops a walker. Bullets test ATTR_SOLID alone, which is the whole difference between a wall
+// and the canal: you cannot wade the deep channel, but you can shoot across it.
+#define ATTR_BLOCKS_WALK (ATTR_SOLID | ATTR_LOW)
+
+// Anything the player can touch for an effect. One test of this against the ground under the
+// player is all a frame costs when there is nothing there, which is nearly every frame.
+#define ATTR_OBJECT     (ATTR_TRIGGER | ATTR_PICKUP | ATTR_EXIT)
+
+// --- Level structure -------------------------------------------------------------------------
+// Fixed-size tables in slow RAM. MAX_PICKUPS covers the placed pickups plus the Brass enemies
+// drop; a drop that finds the table full is simply not made.
+#define MAX_NODES       8
+#define MAX_GATES       8
+#define MAX_PICKUPS     32
 
 // The player's collision box, inset into the 32x32 bob. A top-down character collides on the
 // ground it stands on, not on its head and shoulders, so the box is narrower than the sprite and

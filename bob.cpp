@@ -194,6 +194,12 @@ void bobFrameEnd(const RenderCtx* ctx) {
 
 int bobDrawnCount(void) { return drawnCount; }
 
+void bobReset(void) {
+	drawnCount = 0;
+	prevCount  = 0;
+	prevIndex  = 0;
+}
+
 // --- procedural bob art -------------------------------------------------------------------
 
 // Colour 0 is transparent: it clears the mask bit rather than writing black.

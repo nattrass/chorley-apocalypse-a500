@@ -1,4 +1,4 @@
-// Chorley Apocalypse - Milestone 2: the player over the scrolling tilemap (50Hz)
+// Chorley Apocalypse - Milestone 5: a level you can start, open up and leave (50Hz)
 #define MUSIC
 
 #include "support/gcc8_c_support.h"
@@ -14,6 +14,7 @@
 #include "sprites.h"
 #include "player.h"
 #include "enemy.h"
+#include "level.h"
 
 #include <proto/exec.h>
 #include <proto/dos.h>
@@ -52,6 +53,27 @@ static __attribute__((interrupt)) void interruptHandler() {
 	frameCounter++;
 }
 
+// Terrain, then the level's objects over it, then the cast. CPU only: the playfield is filled
+// separately, because the first time this runs the system has not been taken over yet. Spawns are
+// generated after the objects so that none lands on a gate, a node or a pickup.
+static void buildLevel(UBYTE* map, UBYTE* attrs, UBYTE* spawns) {
+	generateMap(map);
+	generateMapAttrs(map, attrs);
+	levelStart();
+	enemiesInit(spawns, generateEnemySpawns(map, attrs, spawns));
+	entitiesInit(levelStartX(), levelStartY());
+}
+
+// The camera centred on the player's start, clamped to the map.
+static void cameraOnStart(int* camX, int* camY) {
+	int x = levelStartX() + BOB_W / 2 - SCREEN_W / 2;
+	int y = levelStartY() + BOB_H / 2 - VIEW_H / 2;
+	const int maxX = MAP_W * TILE_SIZE - SCREEN_W;
+	const int maxY = MAP_H * TILE_SIZE - VIEW_H;
+	*camX = x < 0 ? 0 : (x > maxX ? maxX : x);
+	*camY = y < 0 ? 0 : (y > maxY ? maxY : y);
+}
+
 int main() {
 	SysBase = *((struct ExecBase**)4UL);
 	custom = (struct Custom*)0xdff000;
@@ -62,15 +84,9 @@ int main() {
 	DOSBase = (struct DosLibrary*)OpenLibrary((CONST_STRPTR)"dos.library", 0);
 	if (!DOSBase) Exit(0);
 
-	// Start in the Flat Iron market square, in the aisle between two stall clusters. The stalls
-	// sit on a 6 tile grid from (8,8) and are 2x2, so tile (11,11) is clear ground -- (20,20),
-	// where this used to start, is the middle of a stall and the collision layer now means that.
-	const int startX = 11 * TILE_SIZE;
-	const int startY = 11 * TILE_SIZE;
-	int camX = startX + BOB_W / 2 - SCREEN_W / 2;
-	int camY = startY + BOB_H / 2 - VIEW_H / 2;
-	if (camX < 0) camX = 0;
-	if (camY < 0) camY = 0;
+	// The start position belongs to the level now: see level.cpp.
+	int camX, camY;
+	cameraOnStart(&camX, &camY);
 	int lastTileX = camX / TILE_SIZE;
 	int lastTileY = camY / TILE_SIZE;
 
@@ -87,7 +103,6 @@ int main() {
 	UBYTE* mapAttrs = NULL;
 	UBYTE* enemySheet = NULL;
 	UBYTE* enemySpawns = NULL;
-	int    enemySpawnCount = 0;
 
 	warpmode(1);
 
@@ -120,16 +135,13 @@ int main() {
 
 	// 3. Procedural asset and map generation during warpmode (CPU only)
 	generateTileSheet(tileSheet);
-	generateMap(mapData);
-	generateMapAttrs(mapData, mapAttrs);
-	enemySpawnCount = generateEnemySpawns(mapData, mapAttrs, enemySpawns);
+	levelBind(mapData, mapAttrs, tileSheet, playfieldBuffer);
+	buildLevel(mapData, mapAttrs, enemySpawns);
 	generatePlayerBobs(playerSheet);
 	generateBulletBobs(bulletSheet);
 	generateBulletSprites(spriteSheet);
 	generateEnemyBobs(enemySheet);
 	initHUD(hudBuffer);
-	entitiesInit(startX, startY);
-	enemiesInit(enemySpawns, enemySpawnCount);
 
 #ifdef MUSIC
 	if (p61Init(module) != 0) {
@@ -202,6 +214,25 @@ int main() {
 
 	// 6. Main 50Hz Game Loop
 	while (!MouseLeft() && !keyEscPressed()) {
+		// Between levels. The cleared level has sat on screen for its pause; build the next one
+		// from scratch and refill the playfield. This takes many frames and the screen shows it
+		// being redrawn -- a fade wants the title-screen work in M6. It runs before the frame sync
+		// so the profiler's frame starts clean afterwards.
+		if (levelRestartDue()) {
+			warpmode(1);
+			playfieldInvalidate();
+			levelAdvance();
+			buildLevel(mapData, mapAttrs, enemySpawns);
+			cameraOnStart(&camX, &camY);
+			initPlayfield(playfieldBuffer, tileSheet, mapData, camX, camY);
+			bobReset();
+			lastTileX = camX / TILE_SIZE;
+			lastTileY = camY / TILE_SIZE;
+			ctx.camX  = camX;
+			ctx.camY  = camY;
+			warpmode(0);
+		}
+
 		// Sync to the top of the frame, above the display window, and stay ahead of the beam.
 		// The playfield is single-buffered, so every bob blit from here on is racing the raster
 		// down the screen -- that race is what the M2 gate is judging.
@@ -228,9 +259,17 @@ int main() {
 		if (stressKey && !stressKeyPrev) entitiesToggleStress();
 		stressKeyPrev = stressKey;
 
-		// 6c. Move the world
-		entitiesUpdate(&in, mapAttrs, frameCounter);
-		enemiesUpdate(mapAttrs, camX, camY, playerX(), playerY(), playerAlive(), frameCounter);
+		// 6c. Move the world, then let the player touch what they are standing on. A cleared level
+		// freezes where it stands -- enemies and bullets included -- until the next one is built.
+		// Anything the level changes on the map is blitted into the playfield here, before the
+		// draw phase, so the bobs go down on top of it.
+		if (!levelCleared()) {
+			entitiesUpdate(&in, mapAttrs, frameCounter);
+			enemiesUpdate(mapAttrs, camX, camY, playerX(), playerY(), playerAlive(), frameCounter);
+			levelTouch(playerX() + PLAYER_BOX_X, playerY() + PLAYER_BOX_Y,
+			           PLAYER_BOX_W, PLAYER_BOX_H, playerAlive());
+		}
+		levelTick();
 		cameraFollow(&camX, &camY);
 		ctx.camX = camX;
 		ctx.camY = camY;
@@ -270,11 +309,15 @@ int main() {
 		buildCopperList(copperLists[copperIdx], camX, camY, playfieldBuffer, hudBuffer, sprChains);
 		custom->cop1lc = (ULONG)copperLists[copperIdx];
 
+		// 6h. The HUD's game fields. Redrawn only on the frame a value changes, and inside the
+		// measured part of the frame so what a redraw costs shows up in LINE.
+		hudUpdate(hudBuffer, playerHealth(), PLAYER_STAMINA, levelBrass(),
+		          levelNodesOn(), levelNodesTotal(), levelNumber(), levelMessage());
+
 		// How far down the frame all of that got, blitter included. Past 312 is a dropped frame.
 		// Sampled every frame and held at the worst of the last 16, because a peak that only
-		// happens on a tile crossing is exactly the one worth seeing. Redrawing the digits is
-		// per-pixel CPU work on the HUD bitmap, far too expensive to do at 50Hz, and it would
-		// distort the number it is reporting.
+		// happens on a tile crossing is exactly the one worth seeing, and a number that changed
+		// every frame could not be read anyway.
 		WaitBlt();
 		// vposr wraps at 313, so a frame that overruns the VBL reads back as a *small* line number
 		// and looks fast -- 24 bobs measured 062 before this, when the truth was 1316. Count the
@@ -285,8 +328,7 @@ int main() {
 		if (rasterLine > peakLine) peakLine = rasterLine;
 		if (liveBobs > peakBobs)  peakBobs = liveBobs;
 		if ((++hudTick & 15) == 0) {
-			hudSetCounters(hudBuffer, peakBobs, peakLine, playerGroundAttrs(mapAttrs),
-			               playerHealth(), enemiesLiveCount(), peakDraw);
+			hudSetProfile(hudBuffer, peakBobs, peakLine, peakDraw);
 			peakLine = 0;
 			peakBobs = 0;
 			peakDraw = 0;

@@ -72,6 +72,10 @@ bool bobDrawTracked(const RenderCtx* ctx, const UBYTE* frame, int srcWords, int 
 void bobFrameEnd(const RenderCtx* ctx);
 int  bobDrawnCount(void);
 
+// Forget every recorded rect, for when the playfield is about to be refilled from scratch and
+// there is nothing left to restore.
+void bobReset(void);
+
 // Procedural drawing primitives, shared by every generator in the project. Startup only --
 // they are per-pixel CPU work and belong inside warpmode(), never in a frame.
 // Colour 0 is transparent: it clears the bob's mask bit rather than writing black.

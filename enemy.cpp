@@ -1,6 +1,7 @@
 #include "enemy.h"
 #include "player.h"
 #include "map.h"
+#include "level.h"
 
 // Enemies are the same 32x32 bob as the player, so they collide on the same inset box. See the
 // note on PLAYER_BOX_W in gamedefs.h for why that box has to be narrower than a tile.
@@ -27,10 +28,18 @@ struct Enemy {
 	bool  active;
 };
 
+// A spawn is asleep until the camera comes near it, awake while its enemy is live, and dead once
+// that enemy has been killed. Asleep is the only state that can wake: an enemy that wanders off
+// screen goes back to sleep and returns, but one that was killed stays killed for the level.
+// Before M5 a kill re-armed the spawn, and since a spawn is by definition near the screen it was
+// back the next frame -- no room could ever be cleared, and with Brass drops it would have been
+// a mint.
+enum { SPAWN_ASLEEP = 0, SPAWN_AWAKE, SPAWN_DEAD };
+
 static Enemy       enemies[MAX_ENEMIES];
 static const UBYTE* spawnTable;
 static int          spawnCount;
-static UBYTE        spawnAwake[MAX_SPAWNS];   // 1 while an enemy from this spawn is live
+static UBYTE        spawnAwake[MAX_SPAWNS];   // SPAWN_ASLEEP / AWAKE / DEAD
 
 // --- helpers ---------------------------------------------------------------------------------
 
@@ -59,7 +68,7 @@ static int dirFromDelta(int dx, int dy) {
 static bool enemySolidAt(const UBYTE* attrs, int fpX, int fpY) {
 	const int x = (fpX >> FP_SHIFT) + PLAYER_BOX_X;
 	const int y = (fpY >> FP_SHIFT) + PLAYER_BOX_Y;
-	return (attrAtBox(attrs, x, y, PLAYER_BOX_W, PLAYER_BOX_H) & ATTR_SOLID) != 0;
+	return (attrAtBox(attrs, x, y, PLAYER_BOX_W, PLAYER_BOX_H) & ATTR_BLOCKS_WALK) != 0;
 }
 
 // Same axis-at-a-time rule as the player: the blocked component is dropped and the free one still
@@ -91,13 +100,13 @@ int generateEnemySpawns(const UBYTE* map, const UBYTE* attrs, UBYTE* spawns) {
 			if (jx >= MAP_W - 2 || jy >= MAP_H - 2) continue;
 
 			// Standing room only: an enemy spawned in a wall or in the canal is either stuck or
-			// drowning before the player ever sees it.
-			const UBYTE a = getMapAttr(attrs, jx, jy);
-			if (a & (ATTR_SOLID | ATTR_WATER | ATTR_HAZARD)) continue;
+			// drowning before the player ever sees it, and one spawned on a node or a pickup
+			// would be standing on the thing the player came for.
+			if (getMapAttr(attrs, jx, jy) != 0) continue;
 
 			// The whole body has to fit, not just the centre tile.
-			if (getMapAttr(attrs, jx + 1, jy) & ATTR_SOLID) continue;
-			if (getMapAttr(attrs, jx, jy + 1) & ATTR_SOLID) continue;
+			if (getMapAttr(attrs, jx + 1, jy) & ATTR_BLOCKS_WALK) continue;
+			if (getMapAttr(attrs, jx, jy + 1) & ATTR_BLOCKS_WALK) continue;
 
 			spawns[n * 3 + 0] = (UBYTE)jx;
 			spawns[n * 3 + 1] = (UBYTE)jy;
@@ -140,7 +149,7 @@ static void wakeSpawns(int camX, int camY) {
 			e->windTimer  = 0;
 			e->deathTimer = 0;
 			e->active     = true;
-			spawnAwake[s] = 1;
+			spawnAwake[s] = SPAWN_AWAKE;
 			break;
 		}
 		// No free slot: leave the spawn asleep and try again next frame. The pool is the cap on
@@ -160,11 +169,11 @@ void enemiesUpdate(const UBYTE* attrs, int camX, int camY, int playerWX, int pla
 		const int ex = e->x >> FP_SHIFT;
 		const int ey = e->y >> FP_SHIFT;
 
-		// Death plays out wherever it happened, then frees both the slot and the spawn.
+		// Death plays out wherever it happened, then frees the slot. The spawn stays spent.
 		if (e->state == ENEMY_DYING) {
 			if (++e->deathTimer >= ENEMY_DEATH_FRAMES * 6) {
 				e->active = false;
-				spawnAwake[e->spawn] = 0;
+				spawnAwake[e->spawn] = SPAWN_DEAD;
 			}
 			continue;
 		}
@@ -174,7 +183,7 @@ void enemiesUpdate(const UBYTE* attrs, int camX, int camY, int playerWX, int pla
 		if (ex < camX - SPAWN_SLEEP_MARGIN || ex > camX + SCREEN_W + SPAWN_SLEEP_MARGIN ||
 		    ey < camY - SPAWN_SLEEP_MARGIN || ey > camY + VIEW_H  + SPAWN_SLEEP_MARGIN) {
 			e->active = false;
-			spawnAwake[e->spawn] = 0;
+			spawnAwake[e->spawn] = SPAWN_ASLEEP;
 			continue;
 		}
 
@@ -260,16 +269,13 @@ bool enemiesHit(int wx, int wy, int w, int h, int damage) {
 			e->health     = 0;
 			e->state      = ENEMY_DYING;
 			e->deathTimer = 0;
+			// Brass where it fell, under its feet rather than under its head. The death puff
+			// plays over the top of it, which is the right order to see them in.
+			levelDropBrass(bx + PLAYER_BOX_W / 2, by + PLAYER_BOX_H / 2);
 		}
 		return true;
 	}
 	return false;
-}
-
-int enemiesLiveCount(void) {
-	int n = 0;
-	for (int i = 0; i < MAX_ENEMIES; i++) if (enemies[i].active) n++;
-	return n;
 }
 
 // --- drawing ---------------------------------------------------------------------------------
